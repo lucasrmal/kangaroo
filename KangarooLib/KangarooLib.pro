@@ -11,7 +11,7 @@ TARGET = kangaroo
 
 TEMPLATE = lib
 #CONFIG += dll
-DESTDIR = ../Kangaroo/lib
+DESTDIR = ../../../Kangaroo/lib
 
 VERSION = 0.1
 OBJECTS_DIR = build/obj
