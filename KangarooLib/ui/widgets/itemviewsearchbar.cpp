@@ -134,9 +134,10 @@ void ItemViewSearchBar::setMatchAction(std::function<void()> action,
 void ItemViewSearchBar::setDateColumn(int column, const QString& format) {
   m_dateColumn = column;
   m_dateFormat = format;
-  m_input->setPlaceholderText(tr("Search transactions — hover for date filters"));
+  m_input->setPlaceholderText(tr("Search transactions — hover for filters"));
   m_input->setToolTip(
       tr("Search text skips dates. Put filters before or after the text.\n"
+         "is:flagged matches flagged transactions. Combine it with text or dates.\n"
          "from:2026-01-01 and to:2026-01-31 include both endpoints.\n"
          "on:2026-01-15 matches that day. on:2026 matches the whole year.\n"
          "near:2026-01-15 includes January 12 through 18 (±3 days).\n"
@@ -160,6 +161,7 @@ QString ItemViewSearchBar::parseQuery() {
   m_text = m_input->text();
   if (m_dateColumn < 0) return {};
 
+  m_flaggedOnly = false;
   m_from = {};
   m_to = {};
   m_text = m_text.trimmed();
@@ -172,7 +174,7 @@ QString ItemViewSearchBar::parseQuery() {
 
   // Peel one modifier at a time from either end, preserving the text between.
   static const QString modifier =
-      R"((from|to|on|near|within):\s*([A-Za-z]{3}\s+\d{1,2}\s+\d{4}|\S*))";
+      R"((?:(from|to|on|near|within):\s*([A-Za-z]{3}\s+\d{1,2}\s+\d{4}|\S*)|(is:\s*flagged)))";
   static const QRegularExpression prefix(
       "^" + modifier + R"((?=\s|$))",
       QRegularExpression::CaseInsensitiveOption);
@@ -189,6 +191,10 @@ QString ItemViewSearchBar::parseQuery() {
     m_text.remove(match.capturedStart(), match.capturedLength());
     m_text = m_text.trimmed();
 
+    if (!match.captured(3).isEmpty()) {
+      m_flaggedOnly = true;
+      continue;
+    }
     if (key == "within") {
       if (within >= 0) return tr("Use within: only once");
       static const QRegularExpression days(R"(^\d+$)");
@@ -236,7 +242,12 @@ QString ItemViewSearchBar::parseQuery() {
   return {};
 }
 
-bool ItemViewSearchBar::matchesDate(int row) const {
+bool ItemViewSearchBar::matchesFilters(int row) const {
+  if (m_flaggedOnly && !m_view->model()
+                            ->index(row, m_flagColumn, m_view->rootIndex())
+                            .data(m_flagRole)
+                            .toBool())
+    return false;
   if (!m_from.isValid() && !m_to.isValid()) return true;
   const QDate date = m_view->model()
                          ->index(row, m_dateColumn, m_view->rootIndex())
@@ -258,7 +269,7 @@ bool ItemViewSearchBar::paintMatch(QPainter* painter, QStyleOptionViewItem opt,
   if (query.isEmpty()) return false;
   int pos = value.indexOf(query, 0, Qt::CaseInsensitive);
   if (pos < 0) return false;
-  if (!matchesDate(topLevelRow(index))) return false;
+  if (!matchesFilters(topLevelRow(index))) return false;
 
   // Let the style paint the selection, icon and focus frame. Draw the text
   // separately so every occurrence can have its own background.
@@ -319,7 +330,7 @@ void ItemViewSearchBar::collectMatches(const QModelIndex& parent) {
   for (int i = 0; i < rows; ++i) {
     // Reverse transactions only. Keep their columns and split rows in order.
     const int row = topLevel && m_reverseRows ? rows - i - 1 : i;
-    if (topLevel && !matchesDate(row)) continue;
+    if (topLevel && !matchesFilters(row)) continue;
     if (m_text.isEmpty()) {
       m_matches.append(qMakePair(model->index(row, m_dateColumn, parent), 0));
       continue;
@@ -343,7 +354,8 @@ void ItemViewSearchBar::refresh(bool navigate) {
   m_matches.clear();
   m_current = -1;
   const QString error = parseQuery();
-  const bool hasQuery = !m_text.isEmpty() || m_from.isValid() || m_to.isValid();
+  const bool hasQuery =
+      !m_text.isEmpty() || m_flaggedOnly || m_from.isValid() || m_to.isValid();
   if (error.isEmpty() && hasQuery) collectMatches(m_view->rootIndex());
   m_previous->setEnabled(m_matches.size() > 1);
   m_next->setEnabled(m_matches.size() > 1);

@@ -157,6 +157,7 @@ LedgerWidget::LedgerWidget(Account* _account, QWidget* parent)
   m_searchBar = new ItemViewSearchBar(this, this);
   m_searchBar->setReverseRows(true);
   m_searchBar->setDateColumn(m_controller->col_date(), m_controller->dateFormat());
+  m_searchBar->setFlagColumn(m_controller->col_flag());
   m_searchBar->setExcludedColumns({m_controller->col_status(),
                                    m_controller->col_flag(),
                                    m_controller->col_cleared()});
@@ -234,14 +235,29 @@ void LedgerWidget::drawRow(QPainter* _painter,
   QStyleOptionViewItem newOption = _option;
 
   if (_index.isValid()) {
-    if (m_controller->mapToCacheRow(_index) % 2)  // Odd
-    {
-      newOption.features =
-          newOption.features | (QStyleOptionViewItem::Alternate);
-    } else  // Even
-    {
-      newOption.features =
-          newOption.features & (~QStyleOptionViewItem::Alternate);
+    const int row = m_controller->mapToCacheRow(_index);
+    const bool flagged =
+        m_controller->index(row, m_controller->col_flag()).data().toBool();
+    newOption.features.setFlag(QStyleOptionViewItem::Alternate,
+                               !flagged && row % 2);
+    if (flagged) {
+      // Leave the status column free for transaction-specific colors.
+      const int status = m_controller->col_status();
+      QRegion area(_option.rect);
+      if (status >= 0 && !isColumnHidden(status)) {
+        const QRect statusRect(columnViewportPosition(status), _option.rect.top(),
+                               columnWidth(status), _option.rect.height());
+        if (row % 2) _painter->fillRect(statusRect, _option.palette.alternateBase());
+        area -= statusRect;
+      }
+
+      QLinearGradient stripes(0, 0, 8, 8);
+      stripes.setSpread(QGradient::RepeatSpread);
+      stripes.setColorAt(0, QColor(220, 45, 45, 39));
+      stripes.setColorAt(0.35, QColor(220, 45, 45, 39));
+      stripes.setColorAt(0.42, QColor(220, 45, 45, 10));
+      stripes.setColorAt(1, QColor(220, 45, 45, 10));
+      for (const QRect& rect : area) _painter->fillRect(rect, stripes);
     }
   }
 
@@ -583,6 +599,7 @@ void LedgerWidget::mousePressEvent(QMouseEvent* _event) {
   // row should NOT be selected.
   if (_event->button() == Qt::LeftButton &&
       m_controller->doClickEdition(index)) {
+    if (index.column() == m_controller->col_flag()) viewport()->update();
     _event->accept();
     return;
   }

@@ -116,8 +116,10 @@ FormPayeeTransactions::FormPayeeTransactions(const Payee* payee,
       table->setItem(row, column, item);
       return item;
     };
-    put(Date, transaction->date().toString(dateFormat))
-        ->setData(Qt::UserRole, transaction->date());
+    auto* date = put(Date, transaction->date().toString(dateFormat));
+    date->setData(Qt::UserRole, transaction->date());
+    date->setData(Qt::UserRole + 1, transaction->isFlagged());
+    if (transaction->isFlagged()) date->setIcon(Core::icon("flag-red-16"));
     put(Number, transaction->no());
     put(Memo, transaction->autoMemo());
     const auto accounts = ledgersFor(transaction);
@@ -153,6 +155,7 @@ FormPayeeTransactions::FormPayeeTransactions(const Payee* payee,
   }
   auto* search = new ItemViewSearchBar(table, centralWidget());
   search->setDateColumn(Date, dateFormat);
+  search->setFlagColumn(Date, Qt::UserRole + 1);
   search->setExcludedColumns({Open});
   search->installHighlightDelegate();
   layout->addWidget(search);

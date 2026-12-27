@@ -26,6 +26,10 @@ class ItemViewSearchBar : public QWidget {
   void setReverseRows(bool reverse) { m_reverseRows = reverse; }
   // Opt in to date modifiers. Top-level date cells supply a QDate in UserRole.
   void setDateColumn(int column, const QString& format);
+  void setFlagColumn(int column, int role = Qt::DisplayRole) {
+    m_flagColumn = column;
+    m_flagRole = role;
+  }
   void setExcludedColumns(const QSet<int>& columns) { m_excluded = columns; }
   void setCanSelect(std::function<bool()> canSelect) {
     m_canSelect = std::move(canSelect);
@@ -37,7 +41,7 @@ class ItemViewSearchBar : public QWidget {
 
  private:
   QString parseQuery();
-  bool matchesDate(int row) const;
+  bool matchesFilters(int row) const;
   void collectMatches(const QModelIndex& parent);
   void refresh(bool navigate = true);
   void moveTransaction(int step);
@@ -51,6 +55,9 @@ class ItemViewSearchBar : public QWidget {
   QSet<int> m_excluded;
   bool m_reverseRows = false;
   int m_dateColumn = -1;
+  int m_flagColumn = -1;
+  int m_flagRole = Qt::DisplayRole;
+  bool m_flaggedOnly = false;
   QString m_dateFormat;
   QString m_text;
   QDate m_from;

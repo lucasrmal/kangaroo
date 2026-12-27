@@ -111,12 +111,7 @@ Account* LedgerController::account() const { return m_ledger->account(); }
 Ledger* LedgerController::ledger() const { return m_ledger; }
 
 bool LedgerController::doClickEdition(const QModelIndex& _index) {
-  if (!_index.isValid() ||
-      _index.parent().isValid()  // We do not do click edit on sub-rows
-      || _index.row() >= newTransactionRow() ||
-      m_cache[_index.row()].schedule || !canEdit(_index.row())) {
-    return false;
-  }
+  if (!canClickEdit(_index)) return false;
 
   try {
     Transaction* t = m_cache[_index.row()].editableTransaction();
@@ -153,14 +148,13 @@ bool LedgerController::canClickEdit(const QModelIndex& _index) const {
   if (!_index.isValid() ||
       _index.parent().isValid()  // We do not do click edit on sub-rows
       || _index.row() >= newTransactionRow() ||
-      m_cache[_index.row()].schedule || !canEdit(_index.row())) {
-    return false;
-  } else if (_index.column() == col_flag() ||
-             _index.column() == col_cleared()) {
-    return true;
-  } else {
+      m_cache[_index.row()].schedule) {
     return false;
   }
+
+  // A flag can be toggled even when another ledger owns the transaction.
+  return _index.column() == col_flag() ||
+         (_index.column() == col_cleared() && canEdit(_index.row()));
 }
 
 bool LedgerController::canEditColumn(int _column) const {
