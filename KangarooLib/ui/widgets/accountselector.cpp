@@ -21,6 +21,7 @@
 
 #include <QAbstractItemView>
 #include <QCompleter>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QtDebug>
@@ -57,11 +58,12 @@ void AccountSelector::init() {
   completer->popup()->sizePolicy().setHorizontalPolicy(
       QSizePolicy::MinimumExpanding);
   completer->popup()->setMinimumWidth(width);
+  completer->popup()->installEventFilter(this);
 
   // Connections
   connect(completer,
           static_cast<void (QCompleter::*)(const QString&)>(
-              &QCompleter::highlighted),
+              &QCompleter::activated),
           this, &AccountSelector::setCompletedIndex);
 
   connect(this,
@@ -126,8 +128,37 @@ void AccountSelector::resetSelectorParams(
   view()->reset();
 }
 
-void AccountSelector::focusOutEvent(QFocusEvent* _e) {
-  QComboBox::focusOutEvent(_e);
+bool AccountSelector::acceptCompletion() {
+  auto* popup = completer()->popup();
+  auto match = popup->currentIndex();
+  if (!match.isValid() && popup->model()->rowCount() == 1)
+    match = popup->model()->index(0, 0);
+  if (!match.isValid()) return false;
+
+  setCompletedIndex(match.data().toString());
+  popup->hide();
+  return true;
+}
+
+bool AccountSelector::eventFilter(QObject* object, QEvent* event) {
+  if (event->type() == QEvent::KeyPress && completer() &&
+      object == completer()->popup()) {
+    // The combo box can otherwise resolve the partial text to the first
+    // match before the completer activates the highlighted row.
+    auto* key = static_cast<QKeyEvent*>(event);
+    if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) &&
+        !(key->modifiers() & Qt::ControlModifier) && acceptCompletion())
+      return true;
+  }
+  return QComboBox::eventFilter(object, event);
+}
+
+void AccountSelector::focusInEvent(QFocusEvent* event) {
+  QComboBox::focusInEvent(event);
+  // QLineEdit reconnects its completion preview whenever it gains focus.
+  // Keep the typed query visible while the user browses the popup.
+  disconnect(completer(), QOverload<const QString&>::of(&QCompleter::highlighted),
+             lineEdit(), nullptr);
 }
 
 AccountSelectorModel::AccountSelectorModel(

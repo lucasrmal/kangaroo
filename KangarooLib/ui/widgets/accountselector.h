@@ -83,10 +83,13 @@ class AccountSelector : public QComboBox {
   Account* currentAccount() const;
   QString currentCurrency() const;
 
+  bool acceptCompletion();
+
   void resetSelectorParams(AccountSelectorParams _selectorParams);
 
  protected:
-  void focusOutEvent(QFocusEvent* _e);
+  void focusInEvent(QFocusEvent* event) override;
+  bool eventFilter(QObject* object, QEvent* event) override;
 
  signals:
   void currentAccountChanged(KLib::Account* _account);

@@ -359,12 +359,7 @@ bool LedgerWidget::eventFilter(QObject* _object, QEvent* _event) {
       // The completion popup receives Tab before the item delegate does.
       // Let the delegate commit the account and advance exactly once.
       if (keyEvent->key() == Qt::Key_Tab || keyEvent->key() == Qt::Key_Backtab) {
-        auto* popup = selector->completer()->popup();
-        if (!popup->currentIndex().isValid() &&
-            popup->model()->rowCount() == 1) {
-          popup->setCurrentIndex(popup->model()->index(0, 0));
-        }
-        popup->hide();
+        if (!selector->acceptCompletion()) selector->completer()->popup()->hide();
         QCoreApplication::sendEvent(selector, keyEvent);
         return true;
       }
@@ -1148,10 +1143,7 @@ void LedgerWidget::editSplit(SplitTarget target) {
           qobject_cast<AccountSelector*>(m_delegate->currentEditor())) {
     auto* popup = selector->completer()->popup();
     if (popup->isVisible()) {
-      auto match = popup->currentIndex();
-      if (!match.isValid() && popup->model()->rowCount() == 1)
-        match = popup->model()->index(0, 0);
-      if (match.isValid()) selector->setEditText(match.data().toString());
+      selector->acceptCompletion();
       if (!selector->currentText().isEmpty() && !selector->currentAccount())
         return;
       popup->hide();
