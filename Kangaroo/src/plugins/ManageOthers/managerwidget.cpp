@@ -19,10 +19,14 @@
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPushButton>
 #include <QSet>
 #include <QSortFilterProxyModel>
+#include <QStyledItemDelegate>
+#include <QTextLayout>
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeView>
@@ -67,8 +71,10 @@ ManagerWidget::ManagerWidget(ManageType _type, QWidget* _parent)
 
   if (m_type != ManageType::Prices) {
     m_tableView = new BetterTableView(this);
+    m_view = m_tableView;
   } else {
     m_treeView = new QTreeView(this);
+    m_view = m_treeView;
   }
   QToolBar* bottomToolbar = new QToolBar(this);
 
@@ -85,12 +91,7 @@ ManagerWidget::ManagerWidget(ManageType _type, QWidget* _parent)
 
   m_layout->addLayout(layoutTop);
 
-  if (m_type != ManageType::Prices) {
-    m_layout->addWidget(m_tableView);
-  } else {
-    m_layout->addWidget(m_treeView);
-  }
-
+  m_layout->addWidget(m_view);
   m_layout->addWidget(bottomToolbar);
 
   QFont f;
@@ -567,21 +568,169 @@ void ManagerWidget::edit() {
   }
 }
 
-void ManagerWidget::filterTo(const QString& _filter) {
-  if (!m_sortFilterProxyModel) {
-    return;
+namespace {
+class ManagerSearchDelegate : public QStyledItemDelegate {
+ public:
+  ManagerSearchDelegate(QAbstractItemView* view, QLineEdit* input,
+                        QHBoxLayout* bar)
+      : QStyledItemDelegate(input), m_view(view), m_input(input) {
+    m_count = new QLabel;
+    m_previous = new QToolButton;
+    m_next = new QToolButton;
+    m_previous->setFocusPolicy(Qt::TabFocus);
+    m_next->setFocusPolicy(Qt::TabFocus);
+    m_previous->setText(ManagerWidget::tr("Previous"));
+    m_next->setText(ManagerWidget::tr("Next"));
+    bar->addWidget(m_count);
+    bar->addWidget(m_previous);
+    bar->addWidget(m_next);
+
+    connect(input, &QLineEdit::textChanged, this,
+            &ManagerSearchDelegate::refresh);
+    connect(input, &QLineEdit::returnPressed, this, [this] { move(1); });
+    connect(m_previous, &QToolButton::clicked, this, [this] { move(-1); });
+    connect(m_next, &QToolButton::clicked, this, [this] { move(1); });
+
+    // Search the view model so navigation always follows the visible sort
+    // order.
+    auto* model = view->model();
+    auto changed = [this] {
+      if (m_view->itemDelegate() == this && !m_input->text().isEmpty())
+        refresh();
+    };
+    connect(model, &QAbstractItemModel::layoutChanged, this, changed);
+    connect(model, &QAbstractItemModel::modelReset, this, changed);
+    connect(model, &QAbstractItemModel::dataChanged, this, changed);
+    connect(model, &QAbstractItemModel::rowsInserted, this, changed);
+    // Managers finish removing their backing data after the removal signal.
+    connect(model, &QAbstractItemModel::rowsRemoved, this, changed,
+            Qt::QueuedConnection);
+    refresh();
   }
 
-  m_sortFilterProxyModel->setFilterFixedString(_filter);
-  //    m_tableView->scrollTo(m_tableModel->)
+  void paint(QPainter* painter, const QStyleOptionViewItem& option,
+             const QModelIndex& index) const override {
+    const QString query = m_input->text();
+    const QString value = index.data().toString();
+    int pos =
+        query.isEmpty() ? -1 : value.indexOf(query, 0, Qt::CaseInsensitive);
+    if (pos < 0) {
+      QStyledItemDelegate::paint(painter, option, index);
+      return;
+    }
 
-  //    m_accountTree->expandAll();
-  //    onCurrentAccountChanged(m_accountTree->currentAccount());
-  //    m_accountTree->scrollTo(m_accountTree->currentIndex());
-}
+    // Let the style paint the selection, icon and focus frame. Draw the text
+    // separately so every occurrence can have its own background.
+    QStyleOptionViewItem opt(option);
+    initStyleOption(&opt, index);
+    QStyle* style = m_view->style();
+    QRect rect =
+        style->subElementRect(QStyle::SE_ItemViewItemText, &opt, m_view);
+    const int margin = style->pixelMetric(QStyle::PM_FocusFrameHMargin) + 1;
+    rect.adjust(margin, 0, -margin, 0);
+    opt.text.clear();
+    style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, m_view);
+
+    QVector<QTextLayout::FormatRange> highlights;
+    while (pos >= 0) {
+      const bool active =
+          m_current >= 0 && m_matches[m_current] == qMakePair(index, pos);
+      QTextCharFormat format;
+      format.setForeground(Qt::black);
+      format.setBackground(active ? QColor("#ffab40") : QColor("#ffed87"));
+      highlights.append({pos, query.size(), format});
+      pos = value.indexOf(query, pos + query.size(), Qt::CaseInsensitive);
+    }
+
+    if (rect.isEmpty()) return;
+    QTextLayout text(value, opt.font);
+    QTextOption textOption;
+    textOption.setWrapMode(QTextOption::NoWrap);
+    text.setTextOption(textOption);
+    text.beginLayout();
+    QTextLine line = text.createLine();
+    line.setLineWidth(rect.width());
+    text.endLayout();
+    painter->save();
+    painter->setClipRect(rect, Qt::IntersectClip);
+    painter->setPen(opt.palette.color(opt.state & QStyle::State_Selected
+                                          ? QPalette::HighlightedText
+                                          : QPalette::Text));
+    qreal x = rect.left();
+    if (m_current >= 0 && m_matches[m_current].first == index) {
+      // Keep the active occurrence visible even in a narrow column.
+      const int end = m_matches[m_current].second + query.size();
+      x -= qMax<qreal>(0, line.cursorToX(end) - rect.width());
+    }
+    text.draw(painter,
+              QPointF(x, rect.top() + (rect.height() - line.height()) / 2),
+              highlights);
+    painter->restore();
+  }
+
+ private:
+  void collectMatches(const QModelIndex& parent, const QString& query) {
+    auto* model = m_view->model();
+    const int columns = model->columnCount(parent);
+    const int rows = model->rowCount(parent);
+    for (int row = 0; row < rows; ++row) {
+      for (int column = 0; column < columns; ++column) {
+        const QModelIndex index = model->index(row, column, parent);
+        const QString value = index.data().toString();
+        int pos = 0;
+        while ((pos = value.indexOf(query, pos, Qt::CaseInsensitive)) >= 0) {
+          m_matches.append(qMakePair(index, pos));
+          pos += query.size();
+        }
+      }
+      const QModelIndex child = model->index(row, 0, parent);
+      if (model->hasChildren(child)) collectMatches(child, query);
+    }
+  }
+
+  void refresh() {
+    m_matches.clear();
+    m_current = -1;
+    const QString query = m_input->text();
+    if (!query.isEmpty()) collectMatches(m_view->rootIndex(), query);
+    m_previous->setEnabled(m_matches.size() > 1);
+    m_next->setEnabled(m_matches.size() > 1);
+    if (m_matches.isEmpty()) {
+      m_count->setText(query.isEmpty() ? QString()
+                                       : ManagerWidget::tr("No matches"));
+      if (!query.isEmpty()) m_view->selectionModel()->clear();
+      m_view->viewport()->update();
+    } else {
+      move(1);
+    }
+  }
+
+  void move(int step) {
+    if (m_matches.isEmpty()) return;
+    m_current = (m_current + step + m_matches.size()) % m_matches.size();
+    const QModelIndex index = m_matches[m_current].first;
+    // QTreeView::scrollTo expands the ancestors of a collapsed match.
+    m_view->selectionModel()->setCurrentIndex(
+        index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    m_view->scrollTo(index);
+    m_view->viewport()->update();
+    m_count->setText(
+        ManagerWidget::tr("%1 of %2").arg(m_current + 1).arg(m_matches.size()));
+  }
+
+  QAbstractItemView* m_view;
+  QLineEdit* m_input;
+  QLabel* m_count;
+  QToolButton* m_previous;
+  QToolButton* m_next;
+  QVector<QPair<QModelIndex, int>> m_matches;  // Cell and text offset.
+  int m_current = -1;
+};
+}  // namespace
 
 void ManagerWidget::search() {
   if (m_findBar) {
+    m_findBar->setFocus();
     return;
   }
   m_findBar = new QWidget(this);
@@ -594,29 +743,40 @@ void ManagerWidget::search() {
 
   btnClose->setAutoRaise(true);
 
-  QAction* actClose = new QAction(Core::icon("close"), "", this);
-  actClose->setShortcut(QKeySequence("Esc"));
+  QAction* actClose =
+      new QAction(Core::icon("close"), tr("Close search"), m_findBar);
+  actClose->setShortcut(Qt::Key_Escape);
+  actClose->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+  addAction(actClose);
   btnClose->setDefaultAction(actClose);
 
   layout->addWidget(btnClose);
   layout->addWidget(txtSearch);
 
-  txtSearch->setFocus();
+  m_findBar->setFocusProxy(txtSearch);
+  txtSearch->setPlaceholderText(tr("Search all columns"));
+  txtSearch->setClearButtonEnabled(true);
+  m_previousDelegate = m_view->itemDelegate();
+  m_view->setItemDelegate(new ManagerSearchDelegate(m_view, txtSearch, layout));
 
   connect(actClose, &QAction::triggered, this, &ManagerWidget::doneSearch);
-  connect(txtSearch, &QLineEdit::textEdited, this, &ManagerWidget::search);
 
   m_layout->insertWidget(m_layout->count() - 1, m_findBar);
+  m_findBar->show();
+  txtSearch->setFocus();
 }
 
 void ManagerWidget::doneSearch() {
   if (!m_findBar) {
     return;
   }
+  m_view->setItemDelegate(m_previousDelegate);
+  m_view->setFocus();
+  m_view->viewport()->update();
+  m_findBar->hide();
   m_layout->removeWidget(m_findBar);
   m_findBar->deleteLater();
   m_findBar = nullptr;
-  filterTo("");
 }
 
 void ManagerWidget::merge() {
