@@ -6,6 +6,7 @@
 #include <KangarooLib/controller/payeecontroller.h>
 #include <KangarooLib/controller/pricecontroller.h>
 #include <KangarooLib/controller/securitycontroller.h>
+#include <KangarooLib/model/account.h>
 #include <KangarooLib/model/currency.h>
 #include <KangarooLib/model/institution.h>
 #include <KangarooLib/model/modelexception.h>
@@ -21,40 +22,28 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QMessageBox>
-#include <QPushButton>
 #include <QSet>
 #include <QSortFilterProxyModel>
-#include <QStyledItemDelegate>
 #include <QToolBar>
 #include <QTreeView>
 #include <QVBoxLayout>
 
+#include "../TabInterface/ledgertab.h"
 #include "formaddrate.h"
 #include "formeditcurrency.h"
 #include "formeditinstitutionpayee.h"
 #include "formeditsecurity.h"
 #include "formmerge.h"
+#include "formpayeetransactions.h"
 
 using namespace KLib;
 
 namespace {
-class ManagerSearchDelegate : public QStyledItemDelegate {
+class PayeeListModel : public PayeeController {
  public:
-  explicit ManagerSearchDelegate(ItemViewSearchBar* bar)
-      : QStyledItemDelegate(bar), m_bar(bar) {}
+  using PayeeController::PayeeController;
 
-  void paint(QPainter* painter, const QStyleOptionViewItem& option,
-             const QModelIndex& index) const override {
-    if (m_bar->isVisible()) {
-      QStyleOptionViewItem opt(option);
-      initStyleOption(&opt, index);
-      if (m_bar->paintMatch(painter, opt, index)) return;
-    }
-    QStyledItemDelegate::paint(painter, option, index);
-  }
-
- private:
-  ItemViewSearchBar* m_bar;
+  int columnCount(const QModelIndex& = {}) const override { return 1; }
 };
 }  // namespace
 
@@ -142,6 +131,15 @@ ManagerWidget::ManagerWidget(ManageType _type, QWidget* _parent)
 
   m_actDelete = bottomToolbar->addAction(Core::icon("trash"), tr("Delete"),
                                          this, SLOT(remove()));
+  if (m_type == ManageType::Payees) {
+    m_actTransactions = bottomToolbar->addAction(
+        Core::icon("open-ledger"), tr("Transactions"), this, [this] {
+          const auto rows = m_tableView->selectionModel()->selectedRows();
+          if (rows.size() == 1)
+            showTransactions(rows.first().data(Qt::UserRole).toInt());
+        });
+    m_actTransactions->setEnabled(false);
+  }
   bottomToolbar->addWidget(sep1);
   m_actFind = bottomToolbar->addAction(Core::icon("find"), tr("Search"));
   m_actFind->setShortcut(QKeySequence::Find);
@@ -199,17 +197,9 @@ ManagerWidget::ManagerWidget(ManageType _type, QWidget* _parent)
     case ManageType::Payees:
       lblPicture->setPixmap(Core::pixmap("payee"));
       lblTitle->setText(tr("Payees"));
-      m_tableModel = new PayeeController(this);
+      m_tableModel = new PayeeListModel(this);
       m_sortFilterProxyModel->setSourceModel(m_tableModel);
       largeCol = PayeeColumn::NAME;
-
-      m_tableView->setColumnWidth(PayeeColumn::ADDRESS, 230);
-      m_tableView->setColumnWidth(PayeeColumn::COUNTRY, 100);
-      m_tableView->setColumnWidth(PayeeColumn::PHONE, 100);
-      m_tableView->setColumnWidth(PayeeColumn::FAX, 100);
-      m_tableView->setColumnWidth(PayeeColumn::CONTACT_NAME, 160);
-      m_tableView->setColumnWidth(PayeeColumn::WEBSITE, 160);
-
       break;
 
     case ManageType::Securities:
@@ -251,8 +241,15 @@ ManagerWidget::ManagerWidget(ManageType _type, QWidget* _parent)
 
     m_tableView->verticalHeader()->hide();
 
-    connect(m_tableView, SIGNAL(doubleClicked(QModelIndex)), this,
-            SLOT(edit()));
+    if (m_type == ManageType::Payees) {
+      m_actTransactions->setShortcuts({Qt::Key_Return, Qt::Key_Enter});
+      m_actTransactions->setShortcutContext(Qt::WidgetShortcut);
+      m_tableView->addAction(m_actTransactions);
+      connect(m_tableView, &QTableView::doubleClicked, m_actTransactions,
+              &QAction::trigger);
+    } else {
+      connect(m_tableView, &QTableView::doubleClicked, this, &ManagerWidget::edit);
+    }
     connect(m_tableView, SIGNAL(selectedRowsChanged(QList<int>)), this,
             SLOT(onSelectedRowsChanged(QList<int>)));
   } else {
@@ -263,7 +260,7 @@ ManagerWidget::ManagerWidget(ManageType _type, QWidget* _parent)
   }
 
   auto* searchBar = new ItemViewSearchBar(view, this);
-  view->setItemDelegate(new ManagerSearchDelegate(searchBar));
+  searchBar->installHighlightDelegate();
   layout->insertWidget(layout->count() - 1, searchBar);
   connect(m_actFind, &QAction::triggered, searchBar, &ItemViewSearchBar::open);
 }
@@ -590,6 +587,15 @@ void ManagerWidget::edit() {
   }
 }
 
+void ManagerWidget::showTransactions(int id) {
+  FormPayeeTransactions dialog(PayeeManager::instance()->get(id), this);
+  if (dialog.exec() == QDialog::Accepted) {
+    auto* account = Account::getTopLevel()->account(dialog.accountId());
+    LedgerTabManager::instance()->openTransaction(account,
+                                                  dialog.transactionId());
+  }
+}
+
 void ManagerWidget::merge() {
   switch (m_type) {
     case ManageType::Institutions:
@@ -619,6 +625,7 @@ void ManagerWidget::merge() {
 void ManagerWidget::onSelectedRowsChanged(QList<int> _rows) {
   // Activate actions given selected rows...
   m_actEdit->setEnabled(_rows.count() == 1);
+  if (m_actTransactions) m_actTransactions->setEnabled(_rows.count() == 1);
   m_actDelete->setEnabled(_rows.count());
 
   if (m_actMerge) {

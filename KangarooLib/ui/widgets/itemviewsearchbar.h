@@ -21,6 +21,7 @@ class ItemViewSearchBar : public QWidget {
  public:
   ItemViewSearchBar(QAbstractItemView* view, QWidget* parent);
   void open();
+  void installHighlightDelegate();
   void setReverseRows(bool reverse) { m_reverseRows = reverse; }
   // Opt in to date modifiers. Top-level date cells supply a QDate in UserRole.
   void setDateColumn(int column, const QString& format);
@@ -37,7 +38,7 @@ class ItemViewSearchBar : public QWidget {
   QString parseQuery();
   bool matchesDate(int row) const;
   void collectMatches(const QModelIndex& parent);
-  void refresh();
+  void refresh(bool navigate = true);
   void moveMatch(int step);
 
   QAbstractItemView* m_view;

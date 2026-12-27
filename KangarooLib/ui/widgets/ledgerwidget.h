@@ -128,6 +128,8 @@ class LedgerWidget : public QTreeView {
    */
   int newTransactionRow() const;
 
+  void selectTransaction(int transactionId);
+
   /**
    * @return If the transaction at row _row is locked.
    *

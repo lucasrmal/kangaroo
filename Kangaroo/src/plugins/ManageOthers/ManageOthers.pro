@@ -27,6 +27,7 @@ SOURCES += manageothersplugin.cpp \
     formeditsecurity.cpp \
     formeditcurrency.cpp \
     formeditinstitutionpayee.cpp \
+    formpayeetransactions.cpp \
     formmerge.cpp \
     formaddrate.cpp
 HEADERS += manageothersplugin.h \
@@ -34,6 +35,7 @@ HEADERS += manageothersplugin.h \
     formeditsecurity.h \
     formeditcurrency.h \
     formeditinstitutionpayee.h \
+    formpayeetransactions.h \
     formmerge.h \
     formaddrate.h
 

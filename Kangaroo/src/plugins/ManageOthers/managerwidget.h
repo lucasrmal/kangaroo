@@ -56,6 +56,8 @@ class ManagerWidget : public QWidget
         void onSelectionChangeTreeView();
 
     private:
+        void showTransactions(int id);
+
         ManageType m_type;
 
         QSortFilterProxyModel* m_sortFilterProxyModel;
@@ -66,6 +68,7 @@ class ManagerWidget : public QWidget
         QAction* m_actAdd;
         QAction* m_actEdit;
         QAction* m_actMerge;
+        QAction* m_actTransactions = nullptr;
         QAction* m_actDelete;
         QAction* m_actFind;
 

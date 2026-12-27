@@ -246,14 +246,16 @@ bool LedgerWidget::askSaveDiscard() {
         QMessageBox::question(this, tr("Modified Transaction"),
                               tr("A transaction is currently being edited. "
                                  "Save it or discard the modifications?"),
-                              QMessageBox::Save | QMessageBox::Discard);
+                              QMessageBox::Save | QMessageBox::Discard |
+                                  QMessageBox::Cancel,
+                              QMessageBox::Cancel);
 
     if (ans == QMessageBox::Save) {
+      commitAndCloseEditor();
       return tryToSubmit();
-    } else if (ans == QMessageBox::Discard) {
-      m_controller->discardChanges();
-      return true;
     }
+    if (ans != QMessageBox::Discard) return false;
+    discardEdit();
   }
 
   return true;
@@ -1036,6 +1038,25 @@ QList<int> LedgerWidget::selectedRows() const {
 
 int LedgerWidget::newTransactionRow() const {
   return m_controller->newTransactionRow();
+}
+
+void LedgerWidget::selectTransaction(int transactionId) {
+  int row = m_controller->rowForTransaction(transactionId);
+  if (row >= 0 && inEdit() && m_controller->modifiedRow() != row) {
+    if (!askSaveDiscard()) return;
+    // Saving a draft may reorder the ledger.
+    row = m_controller->rowForTransaction(transactionId);
+  }
+  if (row < 0) {
+    QMessageBox::warning(this, tr("Open Ledger"),
+                         tr("This transaction is no longer in the ledger."));
+    return;
+  }
+  const auto index = m_controller->index(row, m_controller->col_date());
+  setFocus();
+  selectionModel()->setCurrentIndex(
+      index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+  scrollTo(index, QAbstractItemView::PositionAtCenter);
 }
 
 bool LedgerWidget::rowIsLocked(int _row) const {

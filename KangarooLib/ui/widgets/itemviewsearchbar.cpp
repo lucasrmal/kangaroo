@@ -2,11 +2,13 @@
 
 #include <QAbstractItemView>
 #include <QAction>
+#include <QApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
 #include <QRegularExpression>
+#include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
 #include <QTextLayout>
 #include <QTimer>
@@ -15,6 +17,31 @@
 #include "../core.h"
 
 namespace KLib {
+
+namespace {
+class SearchHighlightDelegate : public QStyledItemDelegate {
+ public:
+  explicit SearchHighlightDelegate(ItemViewSearchBar* bar)
+      : QStyledItemDelegate(bar), m_bar(bar) {}
+
+  void paint(QPainter* painter, const QStyleOptionViewItem& option,
+             const QModelIndex& index) const override {
+    if (m_bar->isVisible()) {
+      QStyleOptionViewItem opt(option);
+      initStyleOption(&opt, index);
+      if (m_bar->paintMatch(painter, opt, index)) return;
+    }
+    QStyledItemDelegate::paint(painter, option, index);
+  }
+
+ private:
+  ItemViewSearchBar* m_bar;
+};
+}  // namespace
+
+void ItemViewSearchBar::installHighlightDelegate() {
+  m_view->setItemDelegate(new SearchHighlightDelegate(this));
+}
 
 ItemViewSearchBar::ItemViewSearchBar(QAbstractItemView* view, QWidget* parent)
     : QWidget(parent), m_view(view), m_input(new QLineEdit(this)) {
@@ -50,7 +77,7 @@ ItemViewSearchBar::ItemViewSearchBar(QAbstractItemView* view, QWidget* parent)
   bar->addWidget(m_previous);
   bar->addWidget(m_next);
 
-  connect(m_input, &QLineEdit::textChanged, this, &ItemViewSearchBar::refresh);
+  connect(m_input, &QLineEdit::textChanged, this, [this] { refresh(); });
   connect(m_input, &QLineEdit::returnPressed, this, [this] { moveMatch(1); });
   connect(m_previous, &QToolButton::clicked, this, [this] { moveMatch(-1); });
   connect(m_next, &QToolButton::clicked, this, [this] { moveMatch(1); });
@@ -58,7 +85,10 @@ ItemViewSearchBar::ItemViewSearchBar(QAbstractItemView* view, QWidget* parent)
   // Wait for the model to finish a batch of changes before scanning it.
   auto* timer = new QTimer(this);
   timer->setSingleShot(true);
-  connect(timer, &QTimer::timeout, this, &ItemViewSearchBar::refresh);
+  connect(timer, &QTimer::timeout, this, [this] {
+    // A background update must not undo an explicit selection in the view.
+    refresh(isAncestorOf(QApplication::focusWidget()));
+  });
   auto changed = [this, timer] {
     if (m_input->text().isEmpty()) return;
     m_matches.clear();
@@ -79,6 +109,7 @@ void ItemViewSearchBar::open() {
   show();
   m_input->setFocus();
   m_input->selectAll();
+  if (m_current < 0) moveMatch(1);
 }
 
 void ItemViewSearchBar::setDateColumn(int column, const QString& format) {
@@ -251,7 +282,7 @@ void ItemViewSearchBar::collectMatches(const QModelIndex& parent) {
   }
 }
 
-void ItemViewSearchBar::refresh() {
+void ItemViewSearchBar::refresh(bool navigate) {
   m_matches.clear();
   m_current = -1;
   const QString error = parseQuery();
@@ -261,8 +292,11 @@ void ItemViewSearchBar::refresh() {
   m_next->setEnabled(m_matches.size() > 1);
   if (m_matches.isEmpty()) {
     m_count->setText(error.isEmpty() && hasQuery ? tr("No matches") : error);
-    if (error.isEmpty() && hasQuery && m_canSelect())
+    if (navigate && error.isEmpty() && hasQuery && m_canSelect())
       m_view->selectionModel()->clear();
+    m_view->viewport()->update();
+  } else if (!navigate) {
+    m_count->setText(tr("%1 found").arg(m_matches.size()));
     m_view->viewport()->update();
   } else {
     moveMatch(1);
@@ -271,6 +305,7 @@ void ItemViewSearchBar::refresh() {
 
 void ItemViewSearchBar::moveMatch(int step) {
   if (m_matches.isEmpty()) return;
+  if (m_current < 0 && step < 0) m_current = 0;
   m_current = (m_current + step + m_matches.size()) % m_matches.size();
   const QModelIndex index = m_matches[m_current].first;
   // QTreeView::scrollTo expands the ancestors of a collapsed match.

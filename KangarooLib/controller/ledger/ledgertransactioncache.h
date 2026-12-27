@@ -88,6 +88,13 @@ namespace KLib
             bool    isEmpty() const { return currentList().isEmpty(); }
             int     count() const   { return currentList().count(); }
             int     size() const    { return count(); }
+            int rowForTransaction(int id) const {
+                int row = m_transactionIndex.value(id, -1);
+                if (m_filterIsApplied) row = m_cacheToFilteredMap.value(row, -1);
+                if (row < 0 || row >= count()) return -1;
+                const auto& item = currentList().at(row);
+                return !item.schedule && item.transaction()->id() == id ? row : -1;
+            }
 
             void    setFilter(fn_filter _keep);
             void    removeFilter();

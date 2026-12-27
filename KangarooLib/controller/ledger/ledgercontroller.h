@@ -269,6 +269,7 @@ class LedgerController : public QAbstractItemModel {
   Amount totalForAccount(int _row) const;
 
   virtual int newTransactionRow() const;
+  int rowForTransaction(int id) const { return m_cache.rowForTransaction(id); }
 
   QString dateFormat() const { return m_dateFormat; }
   QWidget* parentWidget() const { return m_parentWidget; }

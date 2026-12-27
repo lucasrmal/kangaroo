@@ -434,6 +434,18 @@ void LedgerTabManager::openLedger(Account* _a) {
   }
 }
 
+void LedgerTabManager::openTransaction(Account* account, int transactionId) {
+  if (!account || !account->ledger()) {
+    QMessageBox::warning(TabInterface::instance(), tr("Open Ledger"),
+                         tr("This account no longer has a ledger."));
+    return;
+  }
+  openLedger(account);
+  if (auto* tab = m_tabIndex.value(account->id())) {
+    tab->m_ledgerWidget->selectTransaction(transactionId);
+  }
+}
+
 void LedgerTabManager::closeLedger(Account* _a) {
   // Simply remove the tab visually; if the user requests it later it will be
   // already in memory and we'll show it.

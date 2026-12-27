@@ -79,6 +79,7 @@ class LedgerTabManager : public QObject
         static LedgerTabManager* instance();
 
         void openLedger(KLib::Account* _a);
+        void openTransaction(KLib::Account* account, int transactionId);
         void closeLedger(KLib::Account* _a);
 
         void registerLedger(LedgerTab* _tab);
