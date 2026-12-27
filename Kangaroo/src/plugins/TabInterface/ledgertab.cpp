@@ -1,5 +1,6 @@
 #include "ledgertab.h"
 
+#include <KangarooLib/controller/ledger/ledgercontroller.h>
 #include <KangarooLib/model/account.h>
 #include <KangarooLib/model/currency.h>
 #include <KangarooLib/model/ledger.h>
@@ -29,11 +30,27 @@
 #include <QWidgetAction>
 
 #include "../AccountCreateEdit/formeditaccount.h"
+#include "formexporttransactions.h"
 #include "tabinterface.h"
+
+#include <algorithm>
 
 #define TABNAME(acc) QString("Account_%1").arg(acc->id())
 
 using namespace KLib;
+
+namespace {
+void showShortcutInToolTip(QAction* action, const QString& description) {
+  auto update = [action, description] {
+    const auto key = action->shortcut().toString(QKeySequence::NativeText);
+    const QString tip = key.isEmpty() ? description
+                                      : QString("%1 (%2)").arg(description, key);
+    if (action->toolTip() != tip) action->setToolTip(tip);
+  };
+  QObject::connect(action, &QAction::changed, action, update);
+  update();
+}
+}  // namespace
 
 LedgerTabManager* LedgerTabManager::m_instance = nullptr;
 
@@ -115,6 +132,36 @@ LedgerTab::LedgerTab(Account* _account, QWidget* parent)
   }
 
   bottomToolbar->addWidget(sep2);
+  auto* exportAction =
+      bottomToolbar->addAction(Core::icon("document-export"), tr("Export"));
+  const QKeySequence exportKey(Qt::CTRL | Qt::Key_E);
+  exportAction->setShortcut(exportKey);
+  exportAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+  exportAction->setAutoRepeat(false);
+  showShortcutInToolTip(exportAction, tr("Export selected transactions"));
+  addAction(exportAction);
+  auto* ledger = qobject_cast<LedgerController*>(m_ledgerWidget->model());
+  auto exportRows = [this] {
+    auto rows = m_ledgerWidget->selectedRows();
+    rows.removeAll(m_ledgerWidget->newTransactionRow());
+    return rows;
+  };
+  auto updateExport = [this, exportAction, exportRows] {
+    exportAction->setEnabled(!m_ledgerWidget->inEdit() &&
+                             !exportRows().isEmpty());
+  };
+  connect(m_ledgerWidget, &LedgerWidget::selectedRowsChanged, this,
+          updateExport);
+  connect(ledger, &LedgerController::editStarted, this, updateExport);
+  connect(ledger, &LedgerController::editFinished, this, updateExport);
+  updateExport();
+  connect(exportAction, &QAction::triggered, this, [this, ledger, exportRows] {
+    auto rows = exportRows();
+    if (rows.isEmpty() || m_ledgerWidget->inEdit()) return;
+    std::sort(rows.begin(), rows.end());
+    FormExportTransactions dialog(ledger, rows, this);
+    dialog.exec();
+  });
   bottomToolbar->addAction(LedgerTabManager::instance()->action_find());
 
   layoutBottom->addWidget(bottomToolbar);
@@ -283,6 +330,7 @@ LedgerTabManager::LedgerTabManager() : m_currentTab(nullptr) {
 
   ActionManager::instance()->registerAction(m_actFind, "Transaction.Search",
                                             QKeySequence("Ctrl+F"));
+  showShortcutInToolTip(m_actFind, tr("Search transactions"));
 
   m_transacMenu->menu()->setEnabled(false);
   m_actFind->setEnabled(false);

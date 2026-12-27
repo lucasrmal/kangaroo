@@ -26,6 +26,7 @@ SOURCES += \
     tabinterface.cpp \
     hometab.cpp \
     ledgertab.cpp \
+    formexporttransactions.cpp \
     centralwidget.cpp \
     report/formsetsettings.cpp \
     report/report.cpp \
@@ -51,6 +52,7 @@ HEADERS += \
     tabinterface.h \
     hometab.h \
     ledgertab.h \
+    formexporttransactions.h \
     centralwidget.h \
     report/formsetsettings.h \
     report/report.h \
