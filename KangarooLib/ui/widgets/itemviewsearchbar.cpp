@@ -8,6 +8,7 @@
 #include <QLineEdit>
 #include <QPainter>
 #include <QRegularExpression>
+#include <QShortcut>
 #include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
 #include <QTextLayout>
@@ -19,6 +20,11 @@
 namespace KLib {
 
 namespace {
+int topLevelRow(QModelIndex index) {
+  while (index.parent().isValid()) index = index.parent();
+  return index.row();
+}
+
 class SearchHighlightDelegate : public QStyledItemDelegate {
  public:
   explicit SearchHighlightDelegate(ItemViewSearchBar* bar)
@@ -78,7 +84,14 @@ ItemViewSearchBar::ItemViewSearchBar(QAbstractItemView* view, QWidget* parent)
   bar->addWidget(m_next);
 
   connect(m_input, &QLineEdit::textChanged, this, [this] { refresh(); });
-  connect(m_input, &QLineEdit::returnPressed, this, [this] { moveMatch(1); });
+  connect(m_input, &QLineEdit::returnPressed, this, [this] {
+    if (!m_matchAction) {
+      moveMatch(1);
+    } else if (m_current >= 0 && m_canSelect() &&
+               m_view->selectionModel()->isSelected(m_matches[m_current].first)) {
+      m_matchAction();
+    }
+  });
   connect(m_previous, &QToolButton::clicked, this, [this] { moveMatch(-1); });
   connect(m_next, &QToolButton::clicked, this, [this] { moveMatch(1); });
 
@@ -112,21 +125,35 @@ void ItemViewSearchBar::open() {
   if (m_current < 0) moveMatch(1);
 }
 
+void ItemViewSearchBar::setMatchAction(std::function<void()> action,
+                                       const QString& hint) {
+  m_matchAction = std::move(action);
+  m_input->setToolTip(m_input->toolTip() + "\n" + hint);
+}
+
 void ItemViewSearchBar::setDateColumn(int column, const QString& format) {
   m_dateColumn = column;
   m_dateFormat = format;
-  m_input->setPlaceholderText(
-      tr("Search transactions — Filter dates with "
-         "from:, to: or on: (YYYY or YYYY-MM-DD)"));
+  m_input->setPlaceholderText(tr("Search transactions — hover for date filters"));
   m_input->setToolTip(
-      tr("Plain text skips dates. Add a date before or after your search.\n"
-         "from:2026-01-01 includes that day and later dates.\n"
-         "to:2026-01-31 includes that day and earlier dates.\n"
-         "on:2026-01-15 matches only that day.\n"
-         "Use on:2026 for the whole year, or from:2024 to:2026 for three "
-         "years.\n"
-         "You can also use the ledger date format (%1).")
+      tr("Search text skips dates. Put filters before or after the text.\n"
+         "from:2026-01-01 and to:2026-01-31 include both endpoints.\n"
+         "on:2026-01-15 matches that day. on:2026 matches the whole year.\n"
+         "near:2026-01-15 includes January 12 through 18 (±3 days).\n"
+         "Add within:7 for ±7 days, or within:0 for the exact date.\n"
+         "Use YYYY, YYYY-MM-DD, MM-DD-YYYY or your ledger format (%1).\n"
+         "Numeric dates accept - or /. A year spans January through December.\n"
+         "Up and Down move between matching transactions.")
           .arg(format));
+
+  for (auto key : {Qt::Key_Up, Qt::Key_Down}) {
+    auto* shortcut = new QShortcut(key, m_input);
+    shortcut->setContext(Qt::WidgetShortcut);
+    connect(shortcut, &QShortcut::activated, this, [this, key] {
+      const int direction = key == Qt::Key_Up ? -1 : 1;
+      moveTransaction(m_reverseRows ? -direction : direction);
+    });
+  }
 }
 
 QString ItemViewSearchBar::parseQuery() {
@@ -136,9 +163,16 @@ QString ItemViewSearchBar::parseQuery() {
   m_from = {};
   m_to = {};
   m_text = m_text.trimmed();
+  QDate nearStart, nearEnd;
+  int within = -1;
+  auto intersect = [this](QDate start, QDate end) {
+    if (start.isValid() && (!m_from.isValid() || start > m_from)) m_from = start;
+    if (end.isValid() && (!m_to.isValid() || end < m_to)) m_to = end;
+  };
+
   // Peel one modifier at a time from either end, preserving the text between.
   static const QString modifier =
-      R"((from|to|on):\s*([A-Za-z]{3}\s+\d{1,2}\s+\d{4}|\S*))";
+      R"((from|to|on|near|within):\s*([A-Za-z]{3}\s+\d{1,2}\s+\d{4}|\S*))";
   static const QRegularExpression prefix(
       "^" + modifier + R"((?=\s|$))",
       QRegularExpression::CaseInsensitiveOption);
@@ -152,13 +186,27 @@ QString ItemViewSearchBar::parseQuery() {
 
     const QString key = match.captured(1).toLower();
     const QString value = match.captured(2);
+    m_text.remove(match.capturedStart(), match.capturedLength());
+    m_text = m_text.trimmed();
+
+    if (key == "within") {
+      if (within >= 0) return tr("Use within: only once");
+      static const QRegularExpression days(R"(^\d+$)");
+      bool ok;
+      within = value.toInt(&ok);
+      if (!ok || !days.match(value).hasMatch())
+        return tr("Enter a non-negative number of days");
+      continue;
+    }
+
     static const QRegularExpression yearOnly(R"(^\d{4}$)");
     const bool isYear = yearOnly.match(value).hasMatch();
+    const QString numeric = QString(value).replace('-', '/');
     QDate date = isYear ? QDate(value.toInt(), 1, 1)
-                        : QDate::fromString(value, "yyyy-MM-dd");
-    if (!date.isValid()) date = QDate::fromString(value, "yyyy/MM/dd");
+                        : QDate::fromString(numeric, "yyyy/M/d");
+    if (!date.isValid()) date = QDate::fromString(numeric, "M/d/yyyy");
     if (!date.isValid()) {
-      date = QDate::fromString(value, m_dateFormat);
+      date = QDate::fromString(numeric, QString(m_dateFormat).replace('-', '/'));
       // Qt 5 interprets two-digit years relative to 1900.
       if (date.isValid() && !m_dateFormat.contains("yyyy")) {
         date = date.addYears(100);
@@ -167,10 +215,21 @@ QString ItemViewSearchBar::parseQuery() {
     if (!date.isValid()) return tr("Invalid date — use YYYY or YYYY-MM-DD");
 
     const QDate end = isYear ? QDate(date.year(), 12, 31) : date;
-    if (key != "to" && (!m_from.isValid() || date > m_from)) m_from = date;
-    if (key != "from" && (!m_to.isValid() || end < m_to)) m_to = end;
-    m_text.remove(match.capturedStart(), match.capturedLength());
-    m_text = m_text.trimmed();
+    if (key == "near") {
+      if (nearStart.isValid()) return tr("Use near: only once");
+      nearStart = date;
+      nearEnd = end;
+    } else {
+      intersect(key == "to" ? QDate() : date, key == "from" ? QDate() : end);
+    }
+  }
+
+  // Resolve the window after parsing so within: can appear on either side.
+  if (nearStart.isValid()) {
+    const int days = within < 0 ? 3 : within;
+    intersect(nearStart.addDays(-days), nearEnd.addDays(days));
+  } else if (within >= 0) {
+    return tr("Use within: with near:");
   }
   if (m_from.isValid() && m_to.isValid() && m_from > m_to)
     return tr("Empty date range");
@@ -199,9 +258,7 @@ bool ItemViewSearchBar::paintMatch(QPainter* painter, QStyleOptionViewItem opt,
   if (query.isEmpty()) return false;
   int pos = value.indexOf(query, 0, Qt::CaseInsensitive);
   if (pos < 0) return false;
-  QModelIndex root = index;
-  while (root.parent().isValid()) root = root.parent();
-  if (!matchesDate(root.row())) return false;
+  if (!matchesDate(topLevelRow(index))) return false;
 
   // Let the style paint the selection, icon and focus frame. Draw the text
   // separately so every occurrence can have its own background.
@@ -301,6 +358,28 @@ void ItemViewSearchBar::refresh(bool navigate) {
   } else {
     moveMatch(1);
   }
+}
+
+void ItemViewSearchBar::moveTransaction(int step) {
+  if (m_current < 0) {
+    moveMatch(step);
+    return;
+  }
+
+  // Matches for a transaction, including its splits, are contiguous.
+  auto row = [this](int i) { return topLevelRow(m_matches[i].first); };
+  const int currentRow = row(m_current);
+  const int count = m_matches.size();
+  int target = m_current;
+  do {
+    target = (target + step + count) % count;
+    if (target == m_current) return;
+  } while (row(target) == currentRow);
+
+  // Land on the first occurrence even when navigating backwards.
+  const int targetRow = row(target);
+  while (target > 0 && row(target - 1) == targetRow) --target;
+  moveMatch(target - m_current);
 }
 
 void ItemViewSearchBar::moveMatch(int step) {

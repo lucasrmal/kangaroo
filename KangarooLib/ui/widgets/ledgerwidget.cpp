@@ -191,6 +191,14 @@ LedgerWidget::LedgerWidget(Account* _account, QWidget* parent)
 
   // Actions
   createBasicActions();
+  m_searchBar->setMatchAction(
+      [this] {
+        auto* edit = m_basicActions[BasicLedgerAction::Edit]->action;
+        if (!edit->isEnabled()) return;
+        setFocus();
+        edit->trigger();
+      },
+      tr("Enter edits the selected transaction."));
 
   m_controller->addExtraActions(this, [this](int weight, LedgerAction* action) {
     if (action) m_extraActions.insert(weight, action);
