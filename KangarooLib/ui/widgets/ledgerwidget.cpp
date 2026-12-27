@@ -262,6 +262,15 @@ void LedgerWidget::drawRow(QPainter* _painter,
   }
 
   QTreeView::drawRow(_painter, newOption, _index);
+
+  // Draw a continuous statement divider over the individual cell borders.
+  if (_index.isValid() && !_index.parent().isValid() &&
+      _index.row() < newTransactionRow() &&
+      m_controller->transactionAtRow(_index.row())->isBannerTransaction()) {
+    QRect divider = _option.rect;
+    divider.setTop(divider.bottom() - 1);
+    _painter->fillRect(divider, QColor(0x52, 0x67, 0x7B));
+  }
 }
 
 bool LedgerWidget::askSaveDiscard() {
