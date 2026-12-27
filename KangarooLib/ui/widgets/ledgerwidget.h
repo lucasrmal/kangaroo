@@ -131,6 +131,9 @@ class LedgerWidget : public QTreeView {
 
   void selectTransaction(int transactionId);
 
+  enum class SplitTarget { MakeSplit, Empty, Previous, Next };
+  void editSplit(SplitTarget target);
+
   /**
    * @return If the transaction at row _row is locked.
    *
@@ -217,7 +220,6 @@ class LedgerWidget : public QTreeView {
 
  protected:
   void keyPressEvent(QKeyEvent* _event) override;
-  void focusOutEvent(QFocusEvent* _event) override;
 
   void mousePressEvent(QMouseEvent* _event) override;
 
@@ -254,6 +256,7 @@ class LedgerWidget : public QTreeView {
                         const QItemSelection& _deselected) override;
   void onRowsAdded();
 
+  void commitData(QWidget* editor) override;
   void closeEditor(QWidget* _editor,
                    QAbstractItemDelegate::EndEditHint _hint) override;
 
@@ -267,8 +270,13 @@ class LedgerWidget : public QTreeView {
 
   bool tryToSubmit();
 
-  bool handleTabEvent();
-  bool handleBacktabEvent();
+  void moveField(int step);
+  void activateCell(const QModelIndex& index, bool openEditor);
+  void resumeEditing();
+  void scheduleFocusRecovery();
+
+  QPersistentModelIndex m_lastEditedCell;
+  int m_resumeCursor = -1;
 
   QMap<BasicLedgerAction, LedgerAction*> m_basicActions;
   QMultiMap<int, LedgerAction*> m_extraActions;  // Sorted by weight.

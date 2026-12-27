@@ -123,21 +123,32 @@ namespace KLib {
 
     void GenericLedgerController::addExtraActions(LedgerWidget* _widget, std::function<void(int, LedgerAction*)> _addAction)
     {
-        LedgerAction* actSplits = new LedgerAction(new QAction(Core::icon("split"), tr("Make &Split"), this), true,
-        [this, _widget](const QList<int>&)
-        {
-            return account()->isOpen()
-                    && _widget->selectedRows().count() == 1;
-        },
-        [this, _widget]()
-        {
-            if (_widget->selectedRows().count() != 1)
-            {
-                return;
-            }
+        using Target = LedgerWidget::SplitTarget;
+        constexpr int ctrl = Qt::CTRL;
+        auto* actSplits = new LedgerAction(
+            new QAction(Core::icon("split"), tr("Make &Split"), this), true,
+            [this](const QList<int>& rows) {
+                return account()->isOpen() && rows.size() == 1 && !rowIsLocked(rows.first());
+            },
+            [_widget]() { _widget->editSplit(Target::MakeSplit); });
+        actSplits->action->setShortcut(ctrl | Qt::Key_L);
+        _addAction(50, actSplits);
 
-            editSplits(_widget->currentIndex());
-        });
+        auto addNavigation = [this, _widget, _addAction](
+            int weight, const QString& label, const QList<QKeySequence>& keys,
+            Target target) {
+            auto* action = new QAction(label, this);
+            action->setShortcuts(keys);
+            _addAction(weight, new LedgerAction(action, false,
+                [this](const QList<int>&) {
+                    return hasModifiedRow() && !m_buffer->splits.isEmpty();
+                },
+                [_widget, target]() { _widget->editSplit(target); }));
+        };
+        addNavigation(51, tr("Go to Empty Split"),
+                      {ctrl | Qt::Key_Return, ctrl | Qt::Key_Enter}, Target::Empty);
+        addNavigation(52, tr("Previous Split"), {ctrl | Qt::Key_Up}, Target::Previous);
+        addNavigation(53, tr("Next Split"), {ctrl | Qt::Key_Down}, Target::Next);
 
         LedgerAction* actRemoveSplit = new LedgerAction(new QAction(Core::icon("remove-split"), tr("&Remove Split"), this), false,
         [this, _widget](const QList<int>&)
@@ -155,8 +166,6 @@ namespace KLib {
             }
         });
 
-        actSplits->action->setShortcut(Qt::Key_L);
-        _addAction(50, actSplits);
         _addAction(60, actRemoveSplit);
 
         if (account()->type() == AccountType::BROKERAGE)

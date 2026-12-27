@@ -20,6 +20,7 @@
 #include "ledgerwidget.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QCompleter>
 #include <QCoreApplication>
 #include <QHeaderView>
@@ -31,6 +32,7 @@
 #include <QPainter>
 #include <QPen>
 #include <QSettings>
+#include <QShortcut>
 #include <QTimer>
 #include <QtDebug>
 #include <stdexcept>
@@ -172,7 +174,8 @@ LedgerWidget::LedgerWidget(Account* _account, QWidget* parent)
 
   setStyleSheet(
       "QTreeView {alternate-background-color: #F1F8FF;background-color: "
-      "#F6FCFF; } ");
+      "#F6FCFF; } "
+      "QTreeView QLineEdit:focus { border: 1px solid #3979b5; }");
 
   setIndentation(0);
   expandAll();
@@ -189,6 +192,22 @@ LedgerWidget::LedgerWidget(Account* _account, QWidget* parent)
           &LedgerWidget::showMessage);
 
   connect(m_account, &Account::modified, this, &LedgerWidget::checkActions);
+
+  auto* resume = new QShortcut(Qt::Key_F2, this);
+  resume->setEnabled(false);
+  resume->setAutoRepeat(false);
+  connect(resume, &QShortcut::activated, this, &LedgerWidget::resumeEditing);
+  connect(m_controller, &LedgerController::editStarted, this,
+          [resume] { resume->setEnabled(true); });
+  connect(m_controller, &LedgerController::editFinished, this, [this, resume] {
+    resume->setEnabled(false);
+    m_lastEditedCell = QModelIndex();
+  });
+  connect(qApp, &QApplication::focusChanged, this,
+          [this](QWidget* before, QWidget* after) {
+            if (after == this || (!after && before && isAncestorOf(before)))
+              scheduleFocusRecovery();
+          });
 
   // Actions
   createBasicActions();
@@ -294,30 +313,42 @@ bool LedgerWidget::askSaveDiscard() {
   return true;
 }
 
-void LedgerWidget::focusOutEvent(QFocusEvent* _event) {
-  //        if (m_controller->hasModifiedRow())
-  //        {
-  //            int ans = QMessageBox::question(this,
-  //                                            tr("Modified Transaction"),
-  //                                            tr("A transaction is currently
-  //                                            being edited. "
-  //                                               "Save it or discard the
-  //                                               modifications?"),
-  //                                            QMessageBox::Save |
-  //                                            QMessageBox::Discard);
+void LedgerWidget::scheduleFocusRecovery() {
+  if (!inEdit()) return;
+  // Let Qt finish closing the old editor and moving focus before deciding
+  // whether it was lost or deliberately moved to another control.
+  QTimer::singleShot(0, this, [this] {
+    if (!isVisible() || !isEnabled() || !isActiveWindow() ||
+        QApplication::activePopupWidget() || QApplication::activeModalWidget() ||
+        (QApplication::focusWidget() && !hasFocus()))
+      return;
+    resumeEditing();
+  });
+}
 
-  //            if (ans == QMessageBox::Save)
-  //            {
-  //                tryToSubmit();
-  //            }
-  //            else if (ans == QMessageBox::Discard)
-  //            {
-  //                m_controller->discardChanges();
-  //            }
-  //        }
+void LedgerWidget::resumeEditing() {
+  if (!inEdit()) return;
+  if (auto* editor = m_delegate->currentEditor(); editor && editor->isVisible()) {
+    editor->setFocus();
+    return;
+  }
 
-  qDebug() << "Focus out LedgerWidget";
-  QTreeView::focusOutEvent(_event);
+  const int row = m_controller->modifiedRow();
+  auto editable = [this, row](const QModelIndex& index) {
+    return m_controller->mapToCacheRow(index) == row &&
+           (index.flags() & Qt::ItemIsEditable) && !isColumnHidden(index.column());
+  };
+  QModelIndex index = currentIndex();
+  if (!editable(index)) index = m_lastEditedCell;
+  if (!editable(index))
+    index = m_controller->firstEditableIndex(m_controller->index(row, 0));
+  if (!editable(index)) return;
+  const int cursor = index == m_lastEditedCell ? m_resumeCursor : -1;
+  activateCell(index, true);
+  if (cursor >= 0) {
+    if (auto* line = qobject_cast<QLineEdit*>(m_delegate->currentEditor()))
+      line->setCursorPosition(qMin(cursor, line->text().size()));
+  }
 }
 
 bool LedgerWidget::eventFilter(QObject* _object, QEvent* _event) {
@@ -352,141 +383,65 @@ bool LedgerWidget::eventFilter(QObject* _object, QEvent* _event) {
   return QObject::eventFilter(_object, _event);
 }
 
-bool LedgerWidget::handleTabEvent() {
-  // Find the next editable column
-  const QModelIndex cur_idx = currentIndex();
-  int nextCol = cur_idx.column() + 1;
-  const bool wasEdit = m_controller->hasModifiedRow();
-
-  // Find the next column to go to.
-  while (!(m_controller->flags(
-               m_controller->index(/* row    */ cur_idx.row(),
-                                   /* column */ nextCol,
-                                   /* parent */ cur_idx.parent())) &
-           Qt::ItemIsEditable) &&
-         nextCol < m_controller->columnCount()) {
-    ++nextCol;
-  }
-
-  if (!hasFocus()) {
-    setFocus();
-  }
-
-  // Depending on the next column...
-  if (nextCol < m_controller->columnCount()) {
-    QModelIndex next_idx = m_controller->index(/* row    */ cur_idx.row(),
-                                               /* column */ nextCol,
-                                               /* parent */ cur_idx.parent());
-    setCurrentIndex(next_idx);
-
-    // If we are in edit mode, try to edit it.
-    if (wasEdit) {
-      QTreeView::edit(next_idx);
-    }
-  } else {
-    // Check if we need to go in a sub-index.
-    if (wasEdit && !cur_idx.parent().isValid() &&
-        m_controller->rowCount(cur_idx))  // Parent to child
-    {
-      setCurrentIndex(m_controller->firstEditableIndex(
-          m_controller->index(/* row    */ 0,
-                              /* column */ 0,
-                              /* parent */ cur_idx)));
-    } else if (wasEdit && cur_idx.parent().isValid() &&
-               m_controller->rowCount(cur_idx.parent()) >
-                   cur_idx.row() + 1)  // Child to child
-    {
-      setCurrentIndex(m_controller->firstEditableIndex(
-          m_controller->index(/* row    */ cur_idx.row() + 1,
-                              /* column */ 0,
-                              /* parent */ cur_idx.parent())));
-    } else if (!wasEdit  // Otherwise, if there is no modified row, or if there
-                         // is and we submit succesfully...
-               || tryToSubmit()) {
-      const int mainRow =
-          cur_idx.parent().isValid() ? cur_idx.parent().row() : cur_idx.row();
-
-      // Note that tryToSubmit will add a row if it's the last, so we're good
-      // :-)
-      if (mainRow < m_controller->rowCount() - 1) {
-        setCurrentIndex(m_controller->firstEditableIndex(
-            m_controller->index(/* row    */ mainRow + 1,
-                                /* column */ 0)));
-      } else if (wasEdit) {
-        setCurrentIndex(m_controller->firstEditableIndex(
-            m_controller->index(/* row    */ mainRow,
-                                /* column */ 0)));
-      } else {
-        selectionModel()->clear();
-      }
-    }
-  }
-
-  return true;
+void LedgerWidget::activateCell(const QModelIndex& index, bool openEditor) {
+  if (!index.isValid()) return;
+  setFocus();
+  if (index.parent().isValid()) expand(index.parent());
+  selectionModel()->setCurrentIndex(
+      index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+  scrollTo(index);
+  if (openEditor) QTreeView::edit(index);
 }
 
-bool LedgerWidget::handleBacktabEvent() {
-  // Find the previous editable column
-  const QModelIndex cur_idx = currentIndex();
-  int prevCol = cur_idx.column() - 1;
-  const bool wasEdit = m_controller->hasModifiedRow();
-
-  while (!(m_controller->flags(
-               m_controller->index(/* row    */ cur_idx.row(),
-                                   /* column */ prevCol,
-                                   /* parent */ cur_idx.parent())) &
-           Qt::ItemIsEditable) &&
-         prevCol >= 0) {
-    --prevCol;
+void LedgerWidget::moveField(int step) {
+  const auto current = currentIndex();
+  if (!current.isValid()) {
+    if (inEdit())
+      resumeEditing();
+    else if (step > 0)
+      activateCell(m_controller->firstEditableIndex(m_controller->index(0, 0)),
+                   false);
+    return;
   }
+  const bool editing = inEdit();
+  const int row = m_controller->mapToCacheRow(current);
+  const auto parent = m_controller->index(row, 0);
+  const int columns = m_controller->columnCount();
+  int child = current.parent().isValid() ? current.row() : -1;
+  int column = current.column() + step;
 
-  if (!hasFocus()) {
-    setFocus();
-  }
-
-  // Depending on the next column...
-  if (prevCol >= 0) {
-    QModelIndex next_idx = m_controller->index(/* row    */ cur_idx.row(),
-                                               /* column */ prevCol,
-                                               /* parent */ cur_idx.parent());
-    setCurrentIndex(next_idx);
-
-    // If we are in edit mode, try to edit it.
-    if (wasEdit) {
-      QTreeView::edit(next_idx);
-    }
-  } else {
-    // Check if we need to go in a parent index.
-    if (wasEdit && cur_idx.parent().isValid() &&
-        cur_idx.row() == 0)  // Child to parent
-    {
-      setCurrentIndex(m_controller->lastEditableIndex(
-          m_controller->index(/* row    */ cur_idx.parent().row(),
-                              /* column */ 0)));
-    } else if (wasEdit && cur_idx.parent().isValid() &&
-               cur_idx.row() > 0)  // Child to child
-    {
-      setCurrentIndex(m_controller->lastEditableIndex(
-          m_controller->index(/* row    */ cur_idx.row() - 1,
-                              /* column */ 0,
-                              /* parent */ cur_idx.parent())));
-    } else if (!wasEdit  // Otherwise, if there is no modified row, or if there
-                         // is and we submit succesfully...
-               || tryToSubmit()) {
-      const int mainRow =
-          cur_idx.parent().isValid() ? cur_idx.parent().row() : cur_idx.row();
-
-      if (mainRow > 0) {
-        setCurrentIndex(m_controller->lastEditableIndex(
-            m_controller->index(/* row    */ mainRow - 1,
-                                /* column */ 0)));
-      } else {
-        selectionModel()->clear();
+  // Treat the main row and its splits as one sequence of editable fields.
+  do {
+    const auto line = child < 0 ? parent : m_controller->index(child, 0, parent);
+    for (; column >= 0 && column < columns; column += step) {
+      const auto next = line.sibling(line.row(), column);
+      if (!isColumnHidden(column) && (next.flags() & Qt::ItemIsEditable)) {
+        activateCell(next, editing);
+        return;
       }
     }
-  }
+    child += step;
+    column = step > 0 ? 0 : columns - 1;
+  } while (editing && child >= -1 && child < m_controller->rowCount(parent));
 
-  return true;
+  // Only crossing the transaction boundary submits the draft.
+  if (editing && !tryToSubmit()) return;
+  int nextRow = row + step;
+  if (editing && step > 0) nextRow = qMin(nextRow, newTransactionRow());
+  const auto next = m_controller->index(nextRow, 0);
+  if (!next.isValid()) {
+    selectionModel()->clear();
+    return;
+  }
+  activateCell(step > 0 ? m_controller->firstEditableIndex(next)
+                        : m_controller->lastEditableIndex(next), false);
+}
+
+void LedgerWidget::commitData(QWidget* editor) {
+  // Updating the model can reset the editor's cursor before closeEditor runs.
+  if (auto* line = qobject_cast<QLineEdit*>(editor))
+    m_resumeCursor = line->cursorPosition();
+  QTreeView::commitData(editor);
 }
 
 void LedgerWidget::closeEditor(QWidget* _editor,
@@ -494,11 +449,11 @@ void LedgerWidget::closeEditor(QWidget* _editor,
   if (_hint == QAbstractItemDelegate::EditNextItem) {
     // We will tab ourselves!
     QTreeView::closeEditor(_editor, QAbstractItemDelegate::NoHint);
-    handleTabEvent();
+    moveField(1);
   } else if (_hint == QAbstractItemDelegate::EditPreviousItem) {
     // We will tab ourselves!
     QTreeView::closeEditor(_editor, QAbstractItemDelegate::NoHint);
-    handleBacktabEvent();
+    moveField(-1);
   } else if (_hint == QAbstractItemDelegate::RevertModelCache) {
     // Qt's editor delegate handles Escape before the action shortcut.
     QTreeView::closeEditor(_editor, QAbstractItemDelegate::NoHint);
@@ -506,6 +461,7 @@ void LedgerWidget::closeEditor(QWidget* _editor,
     selectionModel()->clearSelection();
   } else {
     QTreeView::closeEditor(_editor, _hint);
+    scheduleFocusRecovery();
   }
 }
 
@@ -525,13 +481,7 @@ void LedgerWidget::keyPressEvent(QKeyEvent* _event) {
       break;
     case Qt::Key_Return:
       if (m_controller->hasModifiedRow()) {
-        // Check if an editor is opened, if yes, submit the data.
-        if (m_delegate->currentEditor()) {
-          commitData(m_delegate->currentEditor());
-          closeEditor(m_delegate->currentEditor(),
-                      QAbstractItemDelegate::NoHint);
-        }
-
+        commitAndCloseEditor();
         if (!tryToSubmit()) {
           _event->accept();
           return;
@@ -557,27 +507,10 @@ void LedgerWidget::keyPressEvent(QKeyEvent* _event) {
       break;
 
     case Qt::Key_Tab:
-      if (handleTabEvent()) {
-        _event->accept();
-        return;
-      }
-      break;
-
     case Qt::Key_Backtab:
-      if (handleBacktabEvent()) {
-        _event->accept();
-        return;
-      }
-      break;
-
-      //        default:
-      //            if (currentIndex().isValid() && edit(currentIndex(),
-      //            EditKeyPressed, _event))
-      //            {
-      //                _event->accept();
-      //                return;
-      //            }
-
+      moveField(_event->key() == Qt::Key_Tab ? 1 : -1);
+      _event->accept();
+      return;
   }  // switch end
 
   QTreeView::keyPressEvent(_event);
@@ -594,11 +527,7 @@ void LedgerWidget::mousePressEvent(QMouseEvent* _event) {
   // try to save the transaction if it is the case.
   if (m_controller->hasModifiedRow() &&
       (!index.isValid() || mainRow != m_controller->modifiedRow())) {
-    if (m_delegate->currentEditor()) {
-      commitData(m_delegate->currentEditor());
-      closeEditor(m_delegate->currentEditor(), QAbstractItemDelegate::NoHint);
-    }
-
+    commitAndCloseEditor();
     if (!tryToSubmit()) {
       _event->accept();
       return;
@@ -748,6 +677,8 @@ bool LedgerWidget::edit(const QModelIndex& _index, EditTrigger _trigger,
         _index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
   }
   if (QTreeView::edit(_index, _trigger, _event)) {
+    m_lastEditedCell = _index;
+    m_resumeCursor = -1;
     if (auto* selector =
             qobject_cast<AccountSelector*>(m_delegate->currentEditor())) {
       selector->completer()->popup()->installEventFilter(this);
@@ -845,9 +776,10 @@ void LedgerWidget::createTransactionMenu() {
     const QKeySequence key = action->shortcut();
     if (!key.isEmpty()) {
       // Keep single-letter shortcuts out of cell editors.
-      action->setShortcutContext(key == QKeySequence(Qt::Key_Escape)
-                                     ? Qt::WidgetWithChildrenShortcut
-                                     : Qt::WidgetShortcut);
+      const bool inEditor = key == QKeySequence(Qt::Key_Escape) ||
+                            (key[0] & Qt::CTRL);
+      action->setShortcutContext(inEditor ? Qt::WidgetWithChildrenShortcut
+                                          : Qt::WidgetShortcut);
       action->setAutoRepeat(false);
       action->setIconText(tr("%1 (%2)").arg(
           action->iconText(), key.toString(QKeySequence::NativeText)));
@@ -872,8 +804,7 @@ bool LedgerWidget::tryToSubmit() {
         m_controller->index(/* row    */ m_controller->modifiedRow(),
                             /* column */ wrongColumn);
 
-    setCurrentIndex(idx);
-    QTreeView::edit(idx);
+    activateCell(idx, true);
     return false;
   }
 
@@ -1202,7 +1133,64 @@ bool LedgerWidget::rowIsSchedule(int _row) const {
   return m_controller->rowIsSchedule(_row);
 }
 
-void LedgerWidget::submitEdit() { tryToSubmit(); }
+void LedgerWidget::submitEdit() {
+  commitAndCloseEditor();
+  tryToSubmit();
+}
+
+void LedgerWidget::editSplit(SplitTarget target) {
+  const QModelIndex current = currentIndex();
+  const int row = m_controller->mapToCacheRow(current);
+  if (row < 0 || selectedRows().size() != 1) return;
+
+  // A shortcut can fire before the account completer accepts its suggestion.
+  if (auto* selector =
+          qobject_cast<AccountSelector*>(m_delegate->currentEditor())) {
+    auto* popup = selector->completer()->popup();
+    if (popup->isVisible()) {
+      auto match = popup->currentIndex();
+      if (!match.isValid() && popup->model()->rowCount() == 1)
+        match = popup->model()->index(0, 0);
+      if (match.isValid()) selector->setEditText(match.data().toString());
+      if (!selector->currentText().isEmpty() && !selector->currentAccount())
+        return;
+      popup->hide();
+    }
+  }
+
+  // Committing the cell may append a new empty split. Keep the transaction
+  // in the edit buffer until the user explicitly finishes it.
+  commitAndCloseEditor();
+  if (target == SplitTarget::MakeSplit) m_controller->editSplits(current);
+  if (m_controller->modifiedRow() != row) return;
+  checkActions();
+
+  const auto parent = m_controller->index(row, 0);
+  const int count = m_controller->rowCount(parent);
+  if (!count) return;
+  const int transfer = m_controller->col_transfer();
+  int child = count - 1;
+  int column = transfer;
+  if (target == SplitTarget::Previous || target == SplitTarget::Next) {
+    const int pos = current.parent().isValid() ? current.row() : -1;
+    child =
+        qBound(-1, pos + (target == SplitTarget::Previous ? -1 : 1), count - 1);
+    column = current.column();
+  } else if (target == SplitTarget::MakeSplit) {
+    // An amount entered before choosing an account leaves the first
+    // counterpart incomplete even when a blank row already follows it.
+    const auto first = m_controller->index(0, transfer, parent);
+    if (first.data(Qt::EditRole).value<AccountCurrency>().first ==
+        Constants::NO_ID)
+      child = 0;
+  }
+
+  auto next = child < 0 ? m_controller->index(row, column)
+                        : m_controller->index(child, column, parent);
+  if (!(next.flags() & Qt::ItemIsEditable))
+    next = m_controller->firstEditableIndex(next);
+  activateCell(next, true);
+}
 
 void LedgerWidget::editCurrent() {
   if (selectedRows().count() == 1) {
@@ -1212,38 +1200,29 @@ void LedgerWidget::editCurrent() {
                                 : currentIndex().row(),
                             /* col */ m_controller->col_date());
 
-    setCurrentIndex(idx);
-    QTreeView::edit(idx);
+    activateCell(idx, true);
   }
 }
 
 void LedgerWidget::editNew() {
-  setCurrentIndex(m_controller->index(m_controller->newTransactionRow(),
-                                      m_controller->col_date()));
-  QTreeView::edit(m_controller->index(m_controller->newTransactionRow(),
-                                      m_controller->col_date()));
+  activateCell(m_controller->index(newTransactionRow(), m_controller->col_date()),
+               true);
 }
 
 void LedgerWidget::editNewSchedule() {
-  setCurrentIndex(m_controller->index(m_controller->newTransactionRow(),
-                                      m_controller->col_date()));
-  QTreeView::edit(m_controller->index(m_controller->newTransactionRow(),
-                                      m_controller->col_date()));
+  editNew();
   m_controller->editNewSchedule();
 }
 
 void LedgerWidget::editNewBillReminder() {
-  setCurrentIndex(m_controller->index(m_controller->newTransactionRow(),
-                                      m_controller->col_date()));
-  QTreeView::edit(m_controller->index(m_controller->newTransactionRow(),
-                                      m_controller->col_date()));
+  editNew();
   m_controller->editNewBillReminder();
 }
 
 void LedgerWidget::commitAndCloseEditor() {
-  if (m_delegate->currentEditor()) {
-    commitData(m_delegate->currentEditor());
-    closeEditor(m_delegate->currentEditor(), QAbstractItemDelegate::NoHint);
+  if (auto* editor = m_delegate->currentEditor(); editor && editor->isVisible()) {
+    commitData(editor);
+    closeEditor(editor, QAbstractItemDelegate::NoHint);
   }
 }
 
