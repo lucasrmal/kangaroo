@@ -1462,7 +1462,6 @@ bool LedgerBuffer::saveToTransaction(Transaction* _transaction,
 
         switch (ans) {
           case QMessageBox::Yes:
-            idPayee = PayeeManager::instance()->add(payee)->id();
             break;
 
           case QMessageBox::No:
@@ -1473,8 +1472,6 @@ bool LedgerBuffer::saveToTransaction(Transaction* _transaction,
           default:
             return false;
         }
-      } else {
-        idPayee = PayeeManager::instance()->add(payee)->id();
       }
     }
   }
@@ -1525,6 +1522,14 @@ bool LedgerBuffer::save(LedgerController* _controller) {
   //"real" transaction + balance
   int tmp_row = row;
 
+  // A nonempty name without an ID is a draft payee. Wait until the ledger
+  // accepts the transaction before adding it to the shared payee list.
+  auto addNewPayee = [this](Transaction* t) {
+    if (!payee.isEmpty() && t->idPayee() == Constants::NO_ID) {
+      t->setIdPayee(PayeeManager::instance()->add(payee)->id());
+    }
+  };
+
   //--------------------Save--------------------
 
   Transaction* transaction = nullptr;
@@ -1544,6 +1549,7 @@ bool LedgerBuffer::save(LedgerController* _controller) {
         } else {
           LedgerManager::instance()->addTransaction(transaction);
         }
+        addNewPayee(transaction);
       } else {
         delete transaction;
         return false;
@@ -1578,6 +1584,7 @@ bool LedgerBuffer::save(LedgerController* _controller) {
 
             // Add the occurrence
             c.schedule->enterOccurrenceOf(c.dueDate, transaction);
+            addNewPayee(transaction);
           } else {
             delete transaction;
             return false;
@@ -1591,6 +1598,7 @@ bool LedgerBuffer::save(LedgerController* _controller) {
 
             schedule.setActive(true);
             c.schedule->copyFrom(schedule);
+            addNewPayee(c.schedule->transaction());
           } else {
             return false;
           }
@@ -1601,6 +1609,7 @@ bool LedgerBuffer::save(LedgerController* _controller) {
         row = NO_ROW;
         transaction->holdToModify();
         bool ok = saveToTransaction(transaction, _controller);
+        if (ok) addNewPayee(transaction);
         transaction->doneHoldToModify();
 
         if (!ok) {
@@ -1873,6 +1882,7 @@ QWidget* LedgerWidgetDelegate::createEditor(QWidget* _parent,
     QComboBox* cboPayee = new QComboBox(_parent);
     cboPayee->setModel(new PayeeController(cboPayee));
     cboPayee->setEditable(true);
+    cboPayee->setInsertPolicy(QComboBox::NoInsert);
     QCompleter* comp = new QCompleter(cboPayee->model(), cboPayee);
     comp->setFilterMode(Qt::MatchContains);
     comp->setCaseSensitivity(Qt::CaseInsensitive);
@@ -1914,12 +1924,10 @@ void LedgerWidgetDelegate::setEditorData(QWidget* _editor,
     dteEdit->setDate(date);
   } else if (_index.column() == m_controller->col_payee()) {
     QComboBox* cboPayee = static_cast<QComboBox*>(_editor);
-    QString payee = _index.model()->data(_index, Qt::EditRole).toString();
-    if (!payee.isEmpty()) {
-      int idx = cboPayee->findData(payee, Qt::DisplayRole);
-
-      if (idx != -1) cboPayee->setCurrentIndex(idx);
-    }
+    const QString payee = _index.data(Qt::EditRole).toString();
+    const int idx = cboPayee->findText(payee);
+    cboPayee->setCurrentIndex(idx);
+    if (idx == -1) cboPayee->setEditText(payee);
   } else if (_index.column() == m_controller->col_transfer()) {
     AccountCurrency ac =
         _index.model()->data(_index, Qt::EditRole).value<AccountCurrency>();
