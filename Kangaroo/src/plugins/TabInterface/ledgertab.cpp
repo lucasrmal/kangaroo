@@ -16,6 +16,7 @@
 #include <KangarooLib/ui/widgets/ledgerwidget.h>
 
 #include <QAction>
+#include <QApplication>
 #include <QDebug>
 #include <QHBoxLayout>
 #include <QKeySequence>
@@ -40,6 +41,12 @@
 using namespace KLib;
 
 namespace {
+void focusLedger(LedgerWidget* ledger) {
+  // Keep focus in a cell editor if Qt already restored it on tab activation.
+  if (!ledger->isAncestorOf(QApplication::focusWidget()))
+    ledger->setFocus(Qt::OtherFocusReason);
+}
+
 void showShortcutInToolTip(QAction* action, const QString& description) {
   auto update = [action, description] {
     const auto key = action->shortcut().toString(QKeySequence::NativeText);
@@ -385,6 +392,7 @@ void LedgerTabManager::onCurrentTabChanged() {
 
   if (m_tabs.contains(tab)) {
     m_currentTab = tab;
+    focusLedger(tab->m_ledgerWidget);
     m_actFind->setEnabled(true);
     emit currentAccountChanged(m_currentTab->account());
   } else {
@@ -471,7 +479,11 @@ void LedgerTabManager::openLedger(Account* _a) {
   if (_a->isPlaceholder()) return;
 
   if (TabInterface::instance()->hasTab(TABNAME(_a))) {
-    TabInterface::instance()->setFocus(TABNAME(_a));
+    // Selecting the current account in the sidebar doesn't emit currentChanged.
+    if (m_currentTab && m_currentTab->account() == _a)
+      focusLedger(m_currentTab->m_ledgerWidget);
+    else
+      TabInterface::instance()->setFocus(TABNAME(_a));
   } else {
     QWidget* w = m_tabIndex.contains(_a->id()) ? m_tabIndex[_a->id()]
                                                : new LedgerTab(_a);
