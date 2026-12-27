@@ -20,8 +20,11 @@
 #include "ledgerwidget.h"
 
 #include <QAction>
+#include <QCompleter>
+#include <QCoreApplication>
 #include <QHeaderView>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QList>
 #include <QMenu>
 #include <QMessageBox>
@@ -40,6 +43,7 @@
 #include "../../model/modelexception.h"
 #include "../../model/transactionmanager.h"
 #include "../core.h"
+#include "accountselector.h"
 #include "ui/dialogs/formselectaccount.h"
 #include "ui/dialogs/optionsdialog.h"
 
@@ -273,6 +277,22 @@ void LedgerWidget::focusOutEvent(QFocusEvent* _event) {
 bool LedgerWidget::eventFilter(QObject* _object, QEvent* _event) {
   if (_event && _event->type() == QEvent::KeyPress) {
     QKeyEvent* keyEvent = static_cast<QKeyEvent*>(_event);
+    auto* selector = qobject_cast<AccountSelector*>(m_delegate->currentEditor());
+    if (selector && _object == selector->completer()->popup()) {
+      // The completion popup receives Tab before the item delegate does.
+      // Let the delegate commit the account and advance exactly once.
+      if (keyEvent->key() == Qt::Key_Tab || keyEvent->key() == Qt::Key_Backtab) {
+        auto* popup = selector->completer()->popup();
+        if (!popup->currentIndex().isValid() &&
+            popup->model()->rowCount() == 1) {
+          popup->setCurrentIndex(popup->model()->index(0, 0));
+        }
+        popup->hide();
+        QCoreApplication::sendEvent(selector, keyEvent);
+        return true;
+      }
+      return false;
+    }
     switch (keyEvent->key()) {
       case Qt::Key_Return:
       case Qt::Key_Tab:
@@ -577,6 +597,14 @@ bool LedgerWidget::edit(const QModelIndex& _index, EditTrigger _trigger,
     // row
     return false;
   } else if (QTreeView::edit(_index, _trigger, _event)) {
+    if (auto* selector =
+            qobject_cast<AccountSelector*>(m_delegate->currentEditor())) {
+      selector->completer()->popup()->installEventFilter(this);
+      if (!_event) {
+        selector->setFocus();
+        selector->lineEdit()->selectAll();
+      }
+    }
     // We want to get in Edit mode just as the editor is loaded.
     m_controller->startEdit(mainRow);
     return true;
