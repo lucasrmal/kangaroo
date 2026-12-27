@@ -77,15 +77,17 @@ LedgerTab::LedgerTab(Account* _account, QWidget* parent)
 
   // Add the basic actions
   QMenu* mnuNew = new QMenu(this);
-  mnuNew->addAction(
-      m_ledgerWidget->basicAction(BasicLedgerAction::NewTransaction)->action);
+  QAction* newTransaction =
+      m_ledgerWidget->basicAction(BasicLedgerAction::NewTransaction)->action;
+  mnuNew->addAction(newTransaction);
   mnuNew->addAction(
       m_ledgerWidget->basicAction(BasicLedgerAction::NewSchedule)->action);
 
   QToolButton* btnNew = new QToolButton();
   btnNew->setMenu(mnuNew);
   btnNew->setPopupMode(QToolButton::InstantPopup);
-  btnNew->setText(tr("New"));
+  btnNew->setText(tr("New (%1)").arg(
+      newTransaction->shortcut().toString(QKeySequence::NativeText)));
   btnNew->setIcon(Core::icon("new-row"));
   btnNew->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
 

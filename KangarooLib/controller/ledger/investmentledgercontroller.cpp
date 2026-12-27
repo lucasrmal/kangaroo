@@ -778,7 +778,9 @@ void InvestmentLedgerController::addExtraActions(
         editDistributionComposition(_widget->selectedRows());
       });
 
+  actGainLoss->action->setShortcut(Qt::Key_W);
   _addAction(50, actGainLoss);
+  actDistribComposition->action->setShortcut(Qt::Key_I);
   _addAction(60, actDistribComposition);
 }
 

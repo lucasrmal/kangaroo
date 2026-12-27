@@ -125,6 +125,7 @@ namespace KLib
           form.exec();
         });
 
+        actMultiEntry->action->setShortcut(Qt::Key_M);
         _addAction(70, actMultiEntry);
     }
 

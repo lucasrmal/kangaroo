@@ -453,6 +453,11 @@ void LedgerWidget::closeEditor(QWidget* _editor,
     // We will tab ourselves!
     QTreeView::closeEditor(_editor, QAbstractItemDelegate::NoHint);
     handleBacktabEvent();
+  } else if (_hint == QAbstractItemDelegate::RevertModelCache) {
+    // Qt's editor delegate handles Escape before the action shortcut.
+    QTreeView::closeEditor(_editor, QAbstractItemDelegate::NoHint);
+    m_controller->discardChanges();
+    selectionModel()->clearSelection();
   } else {
     QTreeView::closeEditor(_editor, _hint);
   }
@@ -687,16 +692,27 @@ void LedgerWidget::checkEnableActions(const QList<int>& _selectedRows) {
 void LedgerWidget::createTransactionMenu() {
   m_transactionMenu = new QMenu(this);
 
-  // Add the basic actions
-  for (LedgerAction* a : m_basicActions) {
-    m_transactionMenu->addAction(a->action);
-  }
+  auto addLedgerAction = [this](LedgerAction* ledgerAction) {
+    QAction* action = ledgerAction->action;
+    const QKeySequence key = action->shortcut();
+    if (!key.isEmpty()) {
+      // Keep single-letter shortcuts out of cell editors.
+      action->setShortcutContext(key == QKeySequence(Qt::Key_Escape)
+                                     ? Qt::WidgetWithChildrenShortcut
+                                     : Qt::WidgetShortcut);
+      action->setAutoRepeat(false);
+      action->setIconText(tr("%1 (%2)").arg(
+          action->iconText(), key.toString(QKeySequence::NativeText)));
+      addAction(action);
+    }
+    m_transactionMenu->addAction(action);
+  };
+
+  for (LedgerAction* a : m_basicActions) addLedgerAction(a);
 
   m_transactionMenu->addSeparator();
 
-  for (LedgerAction* a : m_extraActions) {
-    m_transactionMenu->addAction(a->action);
-  }
+  for (LedgerAction* a : m_extraActions) addLedgerAction(a);
 }
 
 bool LedgerWidget::tryToSubmit() {
@@ -958,6 +974,17 @@ void LedgerWidget::createBasicActions() {
       },
       [this]() { m_controller->editNote(currentIndex()); });
 
+  m_basicActions[BasicLedgerAction::NewTransaction]->action->setShortcut(
+      Qt::Key_N);
+  m_basicActions[BasicLedgerAction::NewSchedule]->action->setShortcut(Qt::Key_S);
+  m_basicActions[BasicLedgerAction::Edit]->action->setShortcut(Qt::Key_E);
+  m_basicActions[BasicLedgerAction::Delete]->action->setShortcut(Qt::Key_Delete);
+  m_basicActions[BasicLedgerAction::Reassign]->action->setShortcut(Qt::Key_R);
+  m_basicActions[BasicLedgerAction::Duplicate]->action->setShortcut(Qt::Key_D);
+  actEnter->action->setShortcut(Qt::Key_Return);
+  actDiscard->action->setShortcut(Qt::Key_Escape);
+  actSchedule->action->setShortcut(Qt::Key_H);
+
   m_extraActions.insert(10, actEnter);
   m_extraActions.insert(20, actDiscard);
   m_extraActions.insert(30, actSchedule);
@@ -1196,8 +1223,7 @@ void LedgerWidget::duplicateCurrent() {
       m_controller->duplicateTransaction(currentIndex(),
                                          m_delegate->lastUsedDate())) {
     QTimer::singleShot(1, this, SLOT(scrollToBottom()));
-    QTreeView::edit(m_controller->index(m_controller->newTransactionRow(),
-                                        m_controller->col_date()));
+    editNew();
   }
 }
 

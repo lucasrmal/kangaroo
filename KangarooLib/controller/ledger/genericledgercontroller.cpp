@@ -155,6 +155,7 @@ namespace KLib {
             }
         });
 
+        actSplits->action->setShortcut(Qt::Key_L);
         _addAction(50, actSplits);
         _addAction(60, actRemoveSplit);
 
@@ -169,6 +170,7 @@ namespace KLib {
             form.exec();
           });
 
+          actMultiEntry->action->setShortcut(Qt::Key_M);
           _addAction(70, actMultiEntry);
         }
     }
