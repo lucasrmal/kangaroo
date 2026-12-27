@@ -34,6 +34,7 @@ class LedgerController;
 class AmountEdit;
 //    class ControlOverlay;
 class LedgerWidgetDelegate;
+class ItemViewSearchBar;
 
 enum class DeleteScheduleAction;
 
@@ -99,6 +100,8 @@ class LedgerWidget : public QTreeView {
   explicit LedgerWidget(KLib::Account* _account, QWidget* parent = nullptr);
 
   virtual ~LedgerWidget();
+
+  ItemViewSearchBar* searchBar() const { return m_searchBar; }
 
   /**
    * @return Returns if a transaction is currently being edited (including new
@@ -266,6 +269,7 @@ class LedgerWidget : public QTreeView {
   LedgerController* m_controller;
   LedgerWidgetDelegate* m_delegate;
   QMenu* m_transactionMenu;
+  ItemViewSearchBar* m_searchBar;
 };
 }  // namespace KLib
 

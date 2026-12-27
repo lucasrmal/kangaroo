@@ -48,6 +48,7 @@
 #include "../../ui/settingsmanager.h"
 #include "../../ui/widgets/accountselector.h"
 #include "../../ui/widgets/amountedit.h"
+#include "../../ui/widgets/itemviewsearchbar.h"
 #include "../../ui/widgets/ledgerwidget.h"
 #include "../payeecontroller.h"
 
@@ -736,6 +737,12 @@ QVariant LedgerController::data(const QModelIndex& _index, int _role) const {
 
   try {
     switch (_role) {
+      case Qt::UserRole:
+        if (_index.column() == col_date() && !_index.parent().isValid()) {
+          if (mainRow == modifiedRow()) return m_buffer->date;
+          if (mainRow != newTransactionRow()) return m_cache[mainRow].date();
+        }
+        break;
       case Qt::TextColorRole:
         if (mainRow != newTransactionRow()) {
           if (m_cache[mainRow].schedule) {
@@ -1821,7 +1828,7 @@ void LedgerWidgetDelegate::paint(QPainter* _painter,
                            toPaint.width(), toPaint.height(), toPaint);
       _painter->restore();
     }
-  } else {
+  } else if (!m_widget->searchBar()->paintMatch(_painter, newOption, _index)) {
     QStyledItemDelegate::paint(_painter, newOption, _index);
   }
 

@@ -44,6 +44,7 @@
 #include "../../model/transactionmanager.h"
 #include "../core.h"
 #include "accountselector.h"
+#include "itemviewsearchbar.h"
 #include "ui/dialogs/formselectaccount.h"
 #include "ui/dialogs/optionsdialog.h"
 
@@ -152,6 +153,16 @@ LedgerWidget::LedgerWidget(Account* _account, QWidget* parent)
 
   setModel(m_controller);
   setItemDelegate(m_delegate);
+
+  m_searchBar = new ItemViewSearchBar(this, this);
+  m_searchBar->setReverseRows(true);
+  m_searchBar->setDateColumn(m_controller->col_date(), m_controller->dateFormat());
+  m_searchBar->setExcludedColumns({m_controller->col_status(),
+                                   m_controller->col_flag(),
+                                   m_controller->col_cleared()});
+  // Changing rows submits the current draft. Search can still scroll to and
+  // highlight a match without moving the selection during an edit.
+  m_searchBar->setCanSelect([this] { return !inEdit(); });
   setHeader(new LedgerWidgetHorizontalHeader(m_controller, this));
 
   m_delegate->setColumnWidth(this);

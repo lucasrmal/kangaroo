@@ -11,6 +11,7 @@
 #include <KangarooLib/ui/core.h>
 #include <KangarooLib/ui/dialogs/formpicturemanager.h>
 #include <KangarooLib/ui/mainwindow.h>
+#include <KangarooLib/ui/widgets/itemviewsearchbar.h>
 #include <KangarooLib/ui/widgets/ledgerwidget.h>
 
 #include <QAction>
@@ -154,6 +155,7 @@ LedgerTab::LedgerTab(Account* _account, QWidget* parent)
 
   layout->addLayout(layoutTop);
   layout->addWidget(m_ledgerWidget);
+  layout->addWidget(m_ledgerWidget->searchBar());
   layout->addLayout(layoutBottom);
   setLayout(layout);
 
@@ -413,7 +415,9 @@ void LedgerTabManager::removeTab(QWidget* _tab) {
   }
 }
 
-void LedgerTabManager::findTransactions() {}
+void LedgerTabManager::findTransactions() {
+  if (m_currentTab) m_currentTab->m_ledgerWidget->searchBar()->open();
+}
 
 void LedgerTabManager::openLedger(Account* _a) {
   if (_a->isPlaceholder()) return;

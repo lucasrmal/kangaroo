@@ -18,7 +18,6 @@ unsigned int qHash(ManageType _key, unsigned int seed = 0);
 
 class QAction;
 class QTreeView;
-class QVBoxLayout;
 class QSortFilterProxyModel;
 
 class BetterTableView : public QTableView
@@ -51,8 +50,6 @@ class ManagerWidget : public QWidget
         void add();
         void remove();
         void edit();
-        void search();
-        void doneSearch();
         void merge();
 
         void onSelectedRowsChanged(QList<int> _rows);
@@ -63,13 +60,8 @@ class ManagerWidget : public QWidget
 
         QSortFilterProxyModel* m_sortFilterProxyModel;
         QAbstractTableModel* m_tableModel;
-        QVBoxLayout* m_layout;
-        QAbstractItemView* m_view;
         BetterTableView* m_tableView;
         QTreeView*       m_treeView;
-
-        QWidget* m_findBar;
-        QAbstractItemDelegate* m_previousDelegate;
 
         QAction* m_actAdd;
         QAction* m_actEdit;
