@@ -120,6 +120,7 @@ class LedgerWidget : public QTreeView {
    * @return
    */
   QList<int> selectedRows() const;
+  bool isTransactionSelected(int row) const;
 
   /**
    * @brief Returns the (main) row in the ledger that corresponds to the new
@@ -220,6 +221,12 @@ class LedgerWidget : public QTreeView {
 
   void mousePressEvent(QMouseEvent* _event) override;
 
+  QItemSelectionModel::SelectionFlags selectionCommand(
+      const QModelIndex& index, const QEvent* event = nullptr) const override;
+
+  void setSelection(const QRect& rect,
+                    QItemSelectionModel::SelectionFlags command) override;
+
   void mouseMoveEvent(QMouseEvent* _event) override;
 
   void mouseReleaseEvent(QMouseEvent* _event) override;
@@ -270,6 +277,8 @@ class LedgerWidget : public QTreeView {
   Ledger* m_ledger;
   LedgerController* m_controller;
   LedgerWidgetDelegate* m_delegate;
+  QPersistentModelIndex m_singleSelection;
+  QItemSelectionModel::SelectionFlag m_dragCommand = QItemSelectionModel::NoUpdate;
   QMenu* m_transactionMenu;
   ItemViewSearchBar* m_searchBar;
 };

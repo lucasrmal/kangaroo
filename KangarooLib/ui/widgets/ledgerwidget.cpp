@@ -507,6 +507,13 @@ void LedgerWidget::onEditStarted(int _row) {
 
 void LedgerWidget::keyPressEvent(QKeyEvent* _event) {
   switch (_event->key()) {
+    case Qt::Key_Escape:
+      if (!inEdit()) {
+        selectionModel()->clear();
+        _event->accept();
+        return;
+      }
+      break;
     case Qt::Key_Return:
       if (m_controller->hasModifiedRow()) {
         // Check if an editor is opened, if yes, submit the data.
@@ -568,6 +575,8 @@ void LedgerWidget::keyPressEvent(QKeyEvent* _event) {
 }
 
 void LedgerWidget::mousePressEvent(QMouseEvent* _event) {
+  m_dragCommand = QItemSelectionModel::NoUpdate;
+  m_singleSelection = QModelIndex();
   const QModelIndex index = indexAt(_event->pos());
   const int mainRow =
       index.parent().isValid() ? index.parent().row() : index.row();
@@ -604,7 +613,69 @@ void LedgerWidget::mousePressEvent(QMouseEvent* _event) {
     return;
   }
 
+  if (_event->button() == Qt::LeftButton && index.isValid() && !inEdit() &&
+      mainRow != newTransactionRow() &&
+      (_event->modifiers() == Qt::ControlModifier ||
+       _event->modifiers() == Qt::NoModifier)) {
+    const auto rows = selectedRows();
+    if (_event->modifiers() == Qt::ControlModifier || rows.size() > 1) {
+      // Keep the initial operation even if the drag crosses selected rows.
+      m_dragCommand = rows.contains(mainRow) ? QItemSelectionModel::Deselect
+                                             : QItemSelectionModel::Select;
+    } else if (rows.size() == 1) {
+      // A plain click replaces a single selection, but a drag extends it.
+      m_singleSelection = m_controller->index(rows.first(), 0);
+    }
+  }
+
   QTreeView::mousePressEvent(_event);
+}
+
+QItemSelectionModel::SelectionFlags LedgerWidget::selectionCommand(
+    const QModelIndex& index, const QEvent* event) const {
+  if (m_dragCommand != QItemSelectionModel::NoUpdate && event) {
+    if (event->type() == QEvent::MouseButtonPress)
+      return m_dragCommand | QItemSelectionModel::Rows;
+    if (event->type() == QEvent::MouseMove)
+      return m_dragCommand | QItemSelectionModel::Rows | QItemSelectionModel::Current;
+  }
+  return QTreeView::selectionCommand(index, event);
+}
+
+bool LedgerWidget::isTransactionSelected(int row) const {
+  const auto parent = m_controller->index(row, 0);
+  if (selectionModel()->isSelected(parent)) return true;
+
+  const int children = m_controller->rowCount(parent);
+  for (int i = 0; i < children; ++i) {
+    if (selectionModel()->isSelected(m_controller->index(i, 0, parent)))
+      return true;
+  }
+  return false;
+}
+
+void LedgerWidget::setSelection(const QRect& rect,
+                                QItemSelectionModel::SelectionFlags command) {
+  if (m_dragCommand != QItemSelectionModel::Deselect ||
+      !command.testFlag(QItemSelectionModel::Deselect)) {
+    QTreeView::setSelection(rect, command);
+    return;
+  }
+
+  // Deselect complete transactions even when a range ends inside a split.
+  const auto bounds = rect.normalized();
+  const int first = m_controller->mapToCacheRow(indexAt(bounds.topLeft()));
+  const int last = m_controller->mapToCacheRow(indexAt(bounds.bottomRight()));
+  if (first < 0 || last < first) return;
+  QItemSelection range(m_controller->index(first, 0), m_controller->index(last, 0));
+  for (int row = first; row <= last; ++row) {
+    const auto parent = m_controller->index(row, 0);
+    const int children = m_controller->rowCount(parent);
+    if (children > 0)
+      range.select(m_controller->index(0, 0, parent),
+                   m_controller->index(children - 1, 0, parent));
+  }
+  selectionModel()->select(range, command);
 }
 
 void LedgerWidget::mouseReleaseEvent(QMouseEvent* _event) {
@@ -615,6 +686,13 @@ void LedgerWidget::mouseReleaseEvent(QMouseEvent* _event) {
   }
 
   QTreeView::mouseReleaseEvent(_event);
+  if (m_dragCommand == QItemSelectionModel::Deselect) {
+    // Single-transaction actions must target a remaining selected row.
+    selectionModel()->setCurrentIndex(selectionModel()->selectedRows().value(0),
+                                      QItemSelectionModel::NoUpdate);
+  }
+  m_dragCommand = QItemSelectionModel::NoUpdate;
+  m_singleSelection = QModelIndex();
 }
 
 void LedgerWidget::mouseMoveEvent(QMouseEvent* _event) {
@@ -626,6 +704,22 @@ void LedgerWidget::mouseMoveEvent(QMouseEvent* _event) {
     unsetCursor();
   }
 
+  if (m_singleSelection.isValid() && (_event->buttons() & Qt::LeftButton) &&
+      index.isValid() && m_controller->mapToCacheRow(index) !=
+                             m_controller->mapToCacheRow(currentIndex())) {
+    const bool remove = m_singleSelection.row() ==
+                        m_controller->mapToCacheRow(currentIndex());
+    m_dragCommand = remove ? QItemSelectionModel::Deselect
+                           : QItemSelectionModel::Select;
+    if (!remove) {
+      // Qt replaces the current range on each move. Keep the original
+      // transaction in the selection preceding that range.
+      const auto selectRow = QItemSelectionModel::Select | QItemSelectionModel::Rows;
+      selectionModel()->select(m_singleSelection, selectRow);
+      selectionModel()->select(currentIndex(), selectRow);
+    }
+    m_singleSelection = QModelIndex();
+  }
   QTreeView::mouseMoveEvent(_event);
 }
 
@@ -639,7 +733,12 @@ bool LedgerWidget::edit(const QModelIndex& _index, EditTrigger _trigger,
     // Do not allow editing on cells that do not belong to the currently edited
     // row
     return false;
-  } else if (QTreeView::edit(_index, _trigger, _event)) {
+  }
+  if (_trigger == DoubleClicked && (_index.flags() & Qt::ItemIsEditable)) {
+    selectionModel()->setCurrentIndex(
+        _index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+  }
+  if (QTreeView::edit(_index, _trigger, _event)) {
     if (auto* selector =
             qobject_cast<AccountSelector*>(m_delegate->currentEditor())) {
       selector->completer()->popup()->installEventFilter(this);
@@ -686,6 +785,8 @@ void LedgerWidget::selectionChanged(const QItemSelection& _selected,
   }
 
   QTreeView::selectionChanged(_selected, _deselected);
+  // The delegate highlights every split, even when Qt only selects one row.
+  viewport()->update();
 
   // Check actions
   checkEnableActions(selRows.values());

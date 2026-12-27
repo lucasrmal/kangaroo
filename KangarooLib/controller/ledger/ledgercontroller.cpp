@@ -1704,43 +1704,19 @@ void LedgerWidgetDelegate::paint(QPainter* _painter,
   initStyleOption(&newOption, _index);
   newOption.state = _option.state & (~QStyle::State_HasFocus);
 
-  // Alternate rows based on main row.
-
-  const LedgerController* con =
-      qobject_cast<const LedgerController*>(_index.model());
-  const int mainRow = con->mapToCacheRow(_index);
-
-  if (con) {
-    const int mainRow = con->mapToCacheRow(_index);
-
-    if (mainRow == con->modifiedRow()) {
-      newOption.state = newOption.state | (QStyle::State_Selected);
-    } else {
-      auto selected = m_widget->selectedRows();
-      int row =
-          _index.parent().isValid() ? _index.parent().row() : _index.row();
-
-      if (selected.contains(row)) {
-        newOption.state = newOption.state | (QStyle::State_Selected);
-      }
-    }
+  const int mainRow = m_controller->mapToCacheRow(_index);
+  if (mainRow == m_controller->modifiedRow() ||
+      m_widget->isTransactionSelected(mainRow)) {
+    newOption.state |= QStyle::State_Selected;
   }
 
   if (_index.column() == m_controller->col_status()) {
     paintIcon = true;
 
-    if (con) {
-      const int mainRow = con->mapToCacheRow(_index);
-
-      // Draw the background.
-      if (mainRow != con->newTransactionRow() &&
-          _index.column() == con->col_status()) {
-        QString customColor =
-            con->transactionAtRow(mainRow)->transactionColor();
-        if (!customColor.isEmpty()) {
-          backgroundColor = QColor(customColor);
-        }
-      }
+    if (mainRow != m_controller->newTransactionRow()) {
+      const QString customColor =
+          m_controller->transactionAtRow(mainRow)->transactionColor();
+      if (!customColor.isEmpty()) backgroundColor = QColor(customColor);
     }
 
     switch ((CacheItemType)_index.data().toInt()) {
