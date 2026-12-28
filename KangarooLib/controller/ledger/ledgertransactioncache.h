@@ -109,6 +109,7 @@ namespace KLib
                               const CacheItem* _item = nullptr, const QDate& _date = QDate()) const;
 
             void reloadData();
+            void updateRow(int _row);
 
         private slots:
             //Transaction signals
@@ -127,8 +128,6 @@ namespace KLib
         private:
             void reloadBalanceAndIndexFrom(int _from);
 
-            int cachedSubRowCount(int _cacheRow) const;
-
             /**
              * @brief Adds an item and returns the row of the inserted item.
              */
@@ -143,8 +142,6 @@ namespace KLib
              */
             void replaceItemAt(int _row, const QDate& _oldDate = QDate(), bool _reloadIndex = true);
 
-
-            void updateRow(int _row);
 
             QList<QDate> nextOccurrences(const Schedule* _schedule) const;
 

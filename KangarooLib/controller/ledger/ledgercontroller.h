@@ -429,6 +429,7 @@ class LedgerController : public QAbstractItemModel {
   LedgerTransactionCache m_cache;
 
   int m_precision;
+  bool m_discarding = false;
 
   friend class LedgerTransactionCache;
 

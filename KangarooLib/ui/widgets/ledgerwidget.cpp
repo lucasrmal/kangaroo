@@ -178,6 +178,7 @@ LedgerWidget::LedgerWidget(Account* _account, QWidget* parent)
       "QTreeView QLineEdit:focus { border: 1px solid #3979b5; }");
 
   setIndentation(0);
+  setUniformRowHeights(true);
   expandAll();
   setExpandsOnDoubleClick(false);
 
@@ -691,18 +692,26 @@ bool LedgerWidget::edit(const QModelIndex& _index, EditTrigger _trigger,
   }
 }
 
+// A range covers multiple columns. Count each transaction once, including
+// when only some of its split rows are selected.
+static QSet<int> transactionRows(const QItemSelection& selection) {
+  QSet<int> rows;
+  for (const auto& range : selection) {
+    const auto parent = range.parent();
+    if (parent.isValid()) {
+      rows.insert(parent.row());
+    } else {
+      for (int row = range.top(); row <= range.bottom(); ++row)
+        rows.insert(row);
+    }
+  }
+  return rows;
+}
+
 void LedgerWidget::selectionChanged(const QItemSelection& _selected,
                                     const QItemSelection& _deselected) {
-  QSet<int> selRows, deselectRows;
-
-  // Find unique (main) rows only (we will have num_col indices per row!)
-  for (const QModelIndex& i : selectedIndexes()) {
-    selRows.insert(i.parent().isValid() ? i.parent().row() : i.row());
-  }
-
-  for (const QModelIndex& i : _deselected.indexes()) {
-    deselectRows.insert(i.parent().isValid() ? i.parent().row() : i.row());
-  }
+  const auto selRows = transactionRows(selectionModel()->selection());
+  const auto deselectRows = transactionRows(_deselected);
 
   if (m_controller->modifiedRow() != -1 &&
       !selRows.contains(m_controller->modifiedRow())) {
@@ -724,11 +733,12 @@ void LedgerWidget::selectionChanged(const QItemSelection& _selected,
   viewport()->update();
 
   // Check actions
-  checkEnableActions(selRows.values());
+  const auto rows = selRows.values();
+  checkEnableActions(rows);
 
   if (deselectRows != selRows) {
     emit selectedRowsTotalChanged(tot);
-    emit selectedRowsChanged(selRows.values());
+    emit selectedRowsChanged(rows);
   }
 
   // Paint the overlay
@@ -1087,14 +1097,7 @@ bool LedgerWidget::inNewEdit() const {
 }
 
 QList<int> LedgerWidget::selectedRows() const {
-  QSet<int> rows;
-
-  // Find unique rows only (we will have num_col indices per row!)
-  for (const QModelIndex& i : selectedIndexes()) {
-    rows.insert(i.parent().isValid() ? i.parent().row() : i.row());
-  }
-
-  return rows.values();
+  return transactionRows(selectionModel()->selection()).values();
 }
 
 int LedgerWidget::newTransactionRow() const {

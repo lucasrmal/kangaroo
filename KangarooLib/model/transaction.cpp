@@ -193,6 +193,7 @@ void Transaction::setSplits(const QList<Split>& _splits) {
 
   if (m_splits.isEmpty()) {
     m_splits.append(_splits);
+    checkIfCurrencyExchange();
 
     for (const Split& s : m_splits) {
       emit splitAdded(s);
@@ -236,6 +237,8 @@ void Transaction::setSplits(const QList<Split>& _splits) {
       }
     }
 
+    // Ledger caches need the new trading split visibility during notification.
+    checkIfCurrencyExchange();
     for (const Split& s : oldSplits) {
       emit splitRemoved(s);
     }
@@ -252,8 +255,6 @@ void Transaction::setSplits(const QList<Split>& _splits) {
       emit splitMemoChanged(s);
     }
   }
-
-  checkIfCurrencyExchange();
 
   if (!onHoldToModify()) emit modified();
 }

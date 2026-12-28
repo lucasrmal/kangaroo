@@ -27,6 +27,7 @@
 #include <QLinkedList>
 #include <QMessageBox>
 #include <QPainter>
+#include <QScopedValueRollback>
 #include <QStatusBar>
 #include <QTableView>
 #include <QTextEdit>
@@ -370,7 +371,7 @@ bool LedgerController::rowIsLocked(int _row) const {
 }
 
 bool LedgerController::submitChanges(int& _firstErrorColumn) {
-  if (m_buffer->row == LedgerBuffer::NO_ROW) return true;
+  if (m_discarding || m_buffer->row == LedgerBuffer::NO_ROW) return true;
 
   QStringList errors = m_buffer->validate(_firstErrorColumn, this);
   const int row = m_buffer->row;
@@ -401,14 +402,19 @@ bool LedgerController::submitChanges(int& _firstErrorColumn) {
   _firstErrorColumn = col_date();
 
   try {
-    // Update the number of rows to insert/remove the right number of rows
-    // later.
-    if (m_buffer->row != newTransactionRow()) {
-      m_cache[m_buffer->row].cachedSubRowCount = m_buffer->rowCount() - 1;
+    int transactionId = Constants::NO_ID;
+    if (row != newTransactionRow()) {
+      // When the buffer closes, the view still includes the draft's blank row.
+      m_cache[row].cachedSubRowCount = m_buffer->rowCount() - 1;
+      if (!m_cache[row].schedule) transactionId = m_cache[row].transaction()->id();
     }
 
-    if (!m_buffer->save(this)) {
-      return false;
+    if (!m_buffer->save(this)) return false;
+
+    // A memo-only edit emits no split signals. The date may also have changed.
+    if (transactionId != Constants::NO_ID) {
+      const int savedRow = rowForTransaction(transactionId);
+      if (savedRow >= 0) m_cache.updateRow(savedRow);
     }
   } catch (ModelException e) {
     QMessageBox::warning(
@@ -424,32 +430,31 @@ bool LedgerController::submitChanges(int& _firstErrorColumn) {
 }
 
 void LedgerController::discardChanges() {
-  int row = m_buffer->row;
-  int rowCount = m_buffer->rowCount();
+  const int row = m_buffer->row;
+  if (row == LedgerBuffer::NO_ROW || m_discarding) return;
+  // Removing a selected split can synchronously trigger a selection change
+  // and a submit request before Qt finishes removing the row.
+  QScopedValueRollback<bool> discarding(m_discarding, true);
+  const auto parent = index(row, 0);
+  const int oldCount = m_buffer->rowCount() - 1;
+  const int newCount = row == newTransactionRow() ? 0 : cacheSubRowCount(row);
+  if (oldCount > newCount)
+    beginRemoveRows(parent, newCount, oldCount - 1);
+  else if (oldCount < newCount)
+    beginInsertRows(parent, oldCount, newCount - 1);
+
   m_buffer->clear();
-  QModelIndex parent = createIndex(row, 0);
+  if (row != newTransactionRow()) m_cache[row].cachedSubRowCount = newCount;
 
-  if (row != newTransactionRow()) {
-    m_cache[row].cachedSubRowCount = cacheSubRowCount(row);
+  if (oldCount > newCount)
+    endRemoveRows();
+  else if (oldCount < newCount)
+    endInsertRows();
 
-    if (cacheSubRowCount(row) < rowCount) {
-      beginRemoveRows(parent, cacheSubRowCount(row), rowCount - 1);
-      endRemoveRows();
-    } else if (cacheSubRowCount(row) > rowCount) {
-      beginInsertRows(parent, rowCount, cacheSubRowCount(row) - 1);
-      endInsertRows();
-    }
-
-    emit dataChanged(
-        parent, index(cacheSubRowCount(row) - 1, columnCount() - 1, parent));
-  } else {
-    if (rowCount > 1) {
-      beginRemoveRows(parent, 0, rowCount - 1);
-      endRemoveRows();
-    }
-
-    emit dataChanged(parent, createIndex(row, columnCount() - 1));
-  }
+  emit dataChanged(parent, index(row, columnCount() - 1));
+  if (newCount)
+    emit dataChanged(index(0, 0, parent),
+                     index(newCount - 1, columnCount() - 1, parent));
 
   emit changesDiscarded();
   emit editFinished(row);
@@ -522,8 +527,6 @@ QList<Transaction::Split> LedgerController::displayedSplits(
 QVariant LedgerController::cacheData(int _column, int _cacheRow, int _row,
                                      bool _editRole) const {
   const Transaction* tr = m_cache[_cacheRow].transaction();
-  const QList<Transaction::Split> splits = displayedSplits(tr);
-  const bool isSplit = splits.count() != 2;
 
   auto accountDisplay = [this](int idAccount, const QString& currency) {
     QString path =
@@ -590,7 +593,15 @@ QVariant LedgerController::cacheData(int _column, int _cacheRow, int _row,
       (!m_cache[_cacheRow].schedule ||
        m_cache[_cacheRow].dueDate > QDate::currentDate())) {
     return formatBalances(_cacheRow);
-  } else if (_row == 0 && !isSplit) {
+  }
+
+  if (_column != col_transfer() && _column != col_debit() &&
+      _column != col_credit())
+    return QVariant();
+
+  const auto splits = displayedSplits(tr);
+  const bool isSplit = splits.count() != 2;
+  if (_row == 0 && !isSplit) {
     if (_column == col_transfer()) {
       if (!_editRole) {
         return accountDisplay(splits[1].idAccount, splits[1].currency);
@@ -607,7 +618,7 @@ QVariant LedgerController::cacheData(int _column, int _cacheRow, int _row,
                  ? formatCurrency(-splits[0].amount, splits[0].currency)
                  : QVariant();
     }
-  } else if (isSplit && splits.count() != 1 && _row < tr->splitCount()) {
+  } else if (isSplit && splits.count() != 1 && _row < splits.count()) {
     if (_column == col_transfer()) {
       if (!_editRole) {
         return accountDisplay(splits[_row].idAccount, splits[_row].currency);
@@ -704,18 +715,11 @@ void LedgerController::loadBuffer(int _row) {
 }
 
 int LedgerController::rowCount(const QModelIndex& _parent) const {
-  int row_count = 0;
-  if (!_parent.isValid()) {  // Main rows
-    // One more for the ADD row
-    row_count = m_cache.count() + 1;
-  } else if (!_parent.parent().isValid() &&
-             _parent.row() == m_buffer->row) {  // Cache
-    row_count = m_buffer->rowCount() - 1;
-  } else if (!_parent.parent().isValid() && _parent.row() >= 0 &&
-             _parent.row() < m_cache.count()) {  // Buffer transaction
-    row_count = cacheSubRowCount(_parent.row());
-  }
-  return row_count;
+  if (!_parent.isValid()) return m_cache.count() + 1;  // Include the add row.
+  if (_parent.parent().isValid()) return 0;
+  if (_parent.row() == m_buffer->row) return m_buffer->rowCount() - 1;
+  if (_parent.row() >= m_cache.count()) return 0;
+  return m_cache[_parent.row()].cachedSubRowCount;
 }
 
 bool LedgerController::alignCenter(int _column) const {

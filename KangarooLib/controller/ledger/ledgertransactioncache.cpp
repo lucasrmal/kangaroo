@@ -120,6 +120,8 @@ void LedgerTransactionCache::reloadData() {
 
   // Clear everything
   m_cache.clear();
+  m_transactionIndex.clear();
+  m_scheduleIndex.clear();
   m_filteredSortedCache.clear();
   m_cacheToFilteredMap.clear();
   m_filterIsApplied = false;
@@ -233,10 +235,6 @@ void LedgerTransactionCache::reloadBalanceAndIndexFrom(int _from) {
 
 /////////////////////////////////////// ROW HELPERS
 /////////////////////////////////////////
-
-int LedgerTransactionCache::cachedSubRowCount(int _cacheRow) const {
-  return currentList()[_cacheRow].cachedSubRowCount;
-}
 
 int LedgerTransactionCache::addItem(const CacheItem& _item, bool _reloadIndex) {
   // First, insert it in the regular cache
@@ -404,51 +402,30 @@ void LedgerTransactionCache::replaceItemAt(int _row, const QDate& _oldDate,
 
 void LedgerTransactionCache::updateRow(int _row) {
   const QModelIndex parent = m_controller->index(_row, 0);
-
-  if (cachedSubRowCount(_row) < m_controller->cacheSubRowCount(_row)) {
-    // There is not enough sub-rows, add enough.
-
-    m_controller->beginInsertRows(parent, cachedSubRowCount(_row),
-                                  m_controller->cacheSubRowCount(_row) - 1);
-
-    m_cache[_row].cachedSubRowCount = m_controller->cacheSubRowCount(_row);
-
-    m_controller->endInsertRows();
-
-    emit m_controller->dataChanged(
-        parent, m_controller->index(
-                    /* row    */ m_controller->cacheSubRowCount(_row) - 1,
-                    /* column */ m_controller->columnCount() - 1,
-                    /* parent */ parent));
-  } else if (cachedSubRowCount(_row) > m_controller->cacheSubRowCount(_row)) {
-    // There is too many sub-rows, remove the extra
-    m_controller->beginRemoveRows(parent, m_controller->cacheSubRowCount(_row),
-                                  cachedSubRowCount(_row) - 1);
-
-    m_cache[_row].cachedSubRowCount = m_controller->cacheSubRowCount(_row);
-
-    m_controller->endRemoveRows();
-
-    emit m_controller->dataChanged(
-        parent, m_controller->index(
-                    /* row    */ m_controller->cacheSubRowCount(_row) - 1,
-                    /* column */ m_controller->columnCount() - 1,
-                    /* parent */ parent));
-  } else if (m_controller->cacheSubRowCount(
-                 _row))  // If there is sub rows, reload while including them
-  {
-    emit m_controller->dataChanged(
-        parent, m_controller->index(
-                    /* row    */ m_controller->cacheSubRowCount(_row) - 1,
-                    /* column */ m_controller->columnCount() - 1,
-                    /* parent */ parent));
-  } else  // No sub rows, simply reload the main element.
-  {
-    emit m_controller->dataChanged(
-        parent,
-        m_controller->index(/* row    */ _row,
-                            /* column */ m_controller->columnCount() - 1));
+  const int oldCount = m_cache[_row].cachedSubRowCount;
+  const int newCount = m_controller->cacheSubRowCount(_row);
+  if (_row == m_controller->modifiedRow()) {
+    // The edit buffer controls the visible child rows until it closes.
+    m_cache[_row].cachedSubRowCount = newCount;
+    return;
   }
+
+  if (newCount > oldCount) {
+    m_controller->beginInsertRows(parent, oldCount, newCount - 1);
+    m_cache[_row].cachedSubRowCount = newCount;
+    m_controller->endInsertRows();
+  } else if (newCount < oldCount) {
+    m_controller->beginRemoveRows(parent, newCount, oldCount - 1);
+    m_cache[_row].cachedSubRowCount = newCount;
+    m_controller->endRemoveRows();
+  }
+
+  const int lastColumn = m_controller->columnCount() - 1;
+  emit m_controller->dataChanged(parent, m_controller->index(_row, lastColumn));
+  if (newCount)
+    emit m_controller->dataChanged(
+        m_controller->index(0, 0, parent),
+        m_controller->index(newCount - 1, lastColumn, parent));
 }
 
 QList<QDate> LedgerTransactionCache::nextOccurrences(
@@ -604,6 +581,8 @@ void LedgerTransactionCache::onScheduleModified(Schedule* s) {
         remove << *i_prev;
         ++i_prev;
       } else {
+        // The occurrence stayed on the same date but its splits may differ.
+        updateRow(*i_prev);
         ++i_cur;
         ++i_prev;
       }
