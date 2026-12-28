@@ -42,17 +42,10 @@ void ExchangePair::remove(const QDate& _date) {
 }
 
 double ExchangePair::on(const QDate& _date) const {
-  if (m_rates.empty()) {
-    return 0;
-  }
-  auto it = m_rates.lower_bound(_date);
-  if (it->first > _date && it == m_rates.begin()) {
-    return 0;
-  } else if (it == m_rates.end() || it->first > _date) {
-    --it;
-  }
-
-  return it->second;
+  // Use the most recent quote on or before the requested date.
+  auto it = m_rates.upper_bound(_date);
+  if (it == m_rates.begin()) return 0;
+  return (--it)->second;
 }
 
 double ExchangePair::last() const {

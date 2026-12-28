@@ -2,6 +2,7 @@
 #define REPORTSELECTOR_H
 
 #include <QWidget>
+#include <functional>
 #include "ichart.h"
 
 class QTreeWidget;
@@ -20,6 +21,15 @@ class QToolButton;
 class QAction;
 class QMenu;
 
+// A plugin supplies the report content and refresh operation. The selector
+// manages opening, naming and closing independent snapshots in the main tabs.
+class ReportTab : public QWidget
+{
+    public:
+        using QWidget::QWidget;
+        virtual void refresh() = 0;
+};
+
 class ReportSelector : public QWidget
 {
     Q_OBJECT
@@ -32,6 +42,9 @@ class ReportSelector : public QWidget
         void openReport(int _id, bool _openSettings = false);
         void openChart(const QString& _code);
 
+
+        // Plugins register their actions before the book's report menu is built.
+        static void registerReport(QAction* action, std::function<ReportTab*()> create);
 
         static void registerChart(const ChartInfo& _infos);
 
@@ -78,6 +91,7 @@ class ReportSelector : public QWidget
         static KLib::ActionContainer* m_reportMenu;
 
         static QHash<QString, ChartInfo> m_chartInfos;
+        static QList<QAction*> m_reportActions;
 
         QTreeWidget* m_tree;
 

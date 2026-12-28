@@ -22,4 +22,5 @@ SUBDIRS += TabInterface \
            GnuCashImportExport \
            InvestingTab \
            PropertyAccounts \
-           InvestmentBatchEntry
+           InvestmentBatchEntry \
+           Reports

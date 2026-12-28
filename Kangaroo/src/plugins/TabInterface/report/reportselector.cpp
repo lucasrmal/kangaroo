@@ -10,8 +10,10 @@
 #include <KangarooLib/ui/actionmanager/actionmanager.h>
 #include <KangarooLib/ui/actionmanager/actioncontainer.h>
 
+#include <QApplication>
 #include <QMenu>
 #include <QMenuBar>
+#include <QUuid>
 #include <QDateTime>
 #include <QTreeWidget>
 #include <QFileInfo>
@@ -35,6 +37,28 @@ QAction* ReportSelector::m_actReload = nullptr;
 QMenu*   ReportSelector::m_reportSelectorMenu = nullptr;
 
 QHash<QString, ChartInfo> ReportSelector::m_chartInfos = QHash<QString, ChartInfo>();
+
+QList<QAction*> ReportSelector::m_reportActions;
+
+void ReportSelector::registerReport(QAction* action, std::function<ReportTab*()> create)
+{
+    connect(action, &QAction::triggered, action, [action, create] {
+        auto* tabs = TabInterface::instance();
+        auto* report = create();
+        connect(report, &QWidget::windowTitleChanged, report, [tabs, report](const QString& title) {
+            const int index = tabs->indexOf(report);
+            if (index >= 0) tabs->setTabText(index, title);
+        });
+        connect(tabs, &TabInterface::tabClosed, report, [report](QWidget* tab) {
+            if (tab == report) report->deleteLater();
+        });
+        connect(tabs, &TabInterface::allTabsClosed, report, &QObject::deleteLater);
+        tabs->addRegisteredTab(report, report->windowTitle(), QUuid::createUuid().toString(),
+                               true, action->icon());
+    });
+    m_reportActions.append(action);
+    connect(action, &QObject::destroyed, qApp, [action] { m_reportActions.removeOne(action); });
+}
 
 ReportSelector::ReportSelector(QWidget *parent) :
     QWidget(parent),
@@ -80,6 +104,9 @@ ReportSelector::ReportSelector(QWidget *parent) :
 
         m_reportSelectorMenu = new QMenu();
 
+
+        m_reportMenu->menu()->addActions(m_reportActions);
+        if (!m_reportActions.isEmpty()) m_reportMenu->menu()->addSeparator();
 
         m_actSaveAs = m_reportMenu->menu()->addAction(Core::icon("save-as"), tr("&Save To File"));
         m_actPrint = m_reportMenu->menu()->addAction(Core::icon("print"), tr("&Print"));
@@ -133,9 +160,12 @@ ReportSelector::ReportSelector(QWidget *parent) :
 
 void ReportSelector::enableOpenActions()
 {
-    bool enab = m_tree->selectedItems().count();
-    m_actOpen->setEnabled(enab);
-    m_actOpenCustom->setEnabled(enab);
+    auto* item = m_tree->currentItem();
+    const bool selected = item && item->isSelected();
+    const bool fileReport = selected && item->data(0, Qt::UserRole).type() == QVariant::Int;
+    m_actOpen->setEnabled(fileReport || (selected && (item->parent() == m_chartsRoot ||
+                          item->data(0, Qt::UserRole + 1).isValid())));
+    m_actOpenCustom->setEnabled(fileReport);
 }
 
 ReportSelector::~ReportSelector()
@@ -187,6 +217,14 @@ void ReportSelector::reloadReports()
     QTreeWidgetItem* reportsRoot = new QTreeWidgetItem(m_tree);
     reportsRoot->setText(0, tr("Reports"));
     reportsRoot->setIcon(0, Core::icon("folder-yellow"));
+
+    for (auto* action : m_reportActions)
+    {
+        auto* item = new QTreeWidgetItem(reportsRoot);
+        item->setText(0, action->text());
+        item->setIcon(0, action->icon());
+        item->setData(0, Qt::UserRole + 1, action->objectName());
+    }
 
     loadRecursive(reportsRoot, QDir(Core::path(Path_Reports)));
 
@@ -298,11 +336,17 @@ void ReportSelector::itemDoubleClicked(QTreeWidgetItem* _item, int)
     if (!_item)
         return;
 
-    if (_item->parent() == m_chartsRoot)
+    const auto id = _item->data(0, Qt::UserRole + 1).toString();
+    if (!id.isEmpty())
+    {
+        for (auto* action : m_reportActions)
+            if (action->objectName() == id) action->trigger();
+    }
+    else if (_item->parent() == m_chartsRoot)
     {
         openChart(_item->data(0, Qt::UserRole).toString());
     }
-    else
+    else if (_item->data(0, Qt::UserRole).type() == QVariant::Int)
     {
         openReport(_item->data(0, Qt::UserRole).toInt());
     }
@@ -314,20 +358,20 @@ void ReportSelector::currentTabChanged()
 
     m_actSaveAs->setEnabled(enab);
     m_actPrint->setEnabled(enab);
-    m_actReload->setEnabled(enab);
+    m_actReload->setEnabled(enab || dynamic_cast<ReportTab*>(TabInterface::instance()->currentWidget()));
 }
 
 void ReportSelector::openDefault()
 {
     if (m_tree->selectedItems().count())
     {
-        openReport(m_tree->currentItem()->data(0, Qt::UserRole).toInt());
+        itemDoubleClicked(m_tree->currentItem(), 0);
     }
 }
 
 void ReportSelector::openCustom()
 {
-    if (m_tree->selectedItems().count())
+    if (m_tree->currentItem() && m_tree->currentItem()->data(0, Qt::UserRole).type() == QVariant::Int)
     {
         openReport(m_tree->currentItem()->data(0, Qt::UserRole).toInt(), true);
     }
@@ -360,6 +404,10 @@ void ReportSelector::reloadCurrent()
     if (v)
     {
         v->reload();
+    }
+    else if (auto* report = dynamic_cast<ReportTab*>(TabInterface::instance()->currentWidget()))
+    {
+        report->refresh();
     }
 }
 
