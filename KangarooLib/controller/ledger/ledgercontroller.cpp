@@ -28,6 +28,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QScopedValueRollback>
+#include <QSignalBlocker>
 #include <QStatusBar>
 #include <QTableView>
 #include <QTextEdit>
@@ -1578,7 +1579,9 @@ bool LedgerBuffer::save(LedgerController* _controller) {
 
         if (option == -1) return false;
 
-        CacheItem c = _controller->cacheItemAtRow(tmp_row);
+        const CacheItem c = _controller->cacheItemAtRow(tmp_row);
+        const bool recurrenceChanged =
+            schedule.recurrence() != c.schedule->recurrence();
 
         if (option == 0 || option == 1)  // Post the transaction
         {
@@ -1598,15 +1601,25 @@ bool LedgerBuffer::save(LedgerController* _controller) {
 
         if (option == 1 || option == 2)  // Save the changes to the schedule
         {
-          if (saveToTransaction(c.schedule->transaction(), _controller)) {
-            row = NO_ROW;
-
-            schedule.setActive(true);
-            c.schedule->copyFrom(schedule);
+          // Publish one complete schedule update after leaving the edit buffer.
+          // Otherwise individual setters can remove rows during the save.
+          {
+            QSignalBlocker blocker(c.schedule);
+            if (!saveToTransaction(c.schedule->transaction(), _controller))
+              return false;
             addNewPayee(c.schedule->transaction());
-          } else {
-            return false;
           }
+          row = NO_ROW;
+          c.schedule->holdToModify();
+          c.schedule->setDescription(schedule.description());
+          c.schedule->setAutoEnter(schedule.autoEnter());
+          // Posting advances the start date and may finish the schedule.
+          // Only replace that state if the user edited the recurrence itself.
+          if (recurrenceChanged) {
+            c.schedule->setRecurrence(schedule.recurrence());
+            c.schedule->setActive(true);
+          }
+          c.schedule->doneHoldToModify();
         }
       } else {
         transaction =

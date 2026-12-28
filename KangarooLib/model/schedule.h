@@ -250,7 +250,7 @@ namespace KLib
             std::list<QDate> m_canceledOccurences;   ///< Canceled occurences
             std::list<QDate> m_enteredOccurences;    ///< Entered occurences
 
-            bool m_recurrenceModified; //For on-hold modifications
+            bool m_recurrenceModified = false; //For on-hold modifications
 
             void priv_enterOccurrence(const QDate& _date, Transaction* _trans, const QList<QDate>& _nextOccurrences);
             void priv_cancelOccurrence(const QDate& _date, const QList<QDate>& _nextOccurrences);

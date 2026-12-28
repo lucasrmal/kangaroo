@@ -523,28 +523,11 @@ void LedgerTransactionCache::onScheduleAdded(Schedule* s) {
 }
 
 void LedgerTransactionCache::onScheduleRemoved(Schedule* s) {
-  // Check if we have it somewhere
-  auto schedule_iter = m_scheduleIndex.find(s->id());
-
-  if (schedule_iter != m_scheduleIndex.end()) {
-    if (schedule_iter->count()) {
-      // Remove all occurences of the schedule, starting at the last one.
-      for (auto i = schedule_iter->end() - 1;; --i) {
-        // Reload balance and cache only if smallest row, otherwise waste of
-        // time The index entry will be removed by removeRow once it removes the
-        // last occurrence of the schedule.
-        bool isLast =
-            i ==
-            schedule_iter->begin();  // Compute this before, as the iterator
-                                     // will become invalid if it's the last
-                                     // (whole QMap will be deleted)
-
-        removeRow(i.value(), isLast);
-
-        if (isLast) break;
-      }
-    }
-  }
+  // removeRow erases the occurrence from the date map, and eventually the
+  // map itself. Snapshot the rows before removing them in reverse date order.
+  const auto rows = m_scheduleIndex.value(s->id()).values();
+  for (int i = rows.size() - 1; i >= 0; --i)
+    removeRow(rows.at(i), i == 0);
 }
 
 void LedgerTransactionCache::onScheduleModified(Schedule* s) {
