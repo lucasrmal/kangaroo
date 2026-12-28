@@ -4,15 +4,14 @@
 #include <KangarooLib/model/currency.h>
 #include <KangarooLib/ui/core.h>
 #include <KangarooLib/ui/dialogs/camsegdialog.h>
+#include <KangarooLib/ui/widgets/periodselector.h>
 
 #include <QAction>
-#include <QComboBox>
 #include <QHeaderView>
 #include <QLabel>
 #include <QPainter>
 #include <QPushButton>
 #include <QSignalBlocker>
-#include <QSpinBox>
 #include <QSplitter>
 #include <QStyle>
 #include <QStyledItemDelegate>
@@ -380,8 +379,9 @@ CategoryReportTab::CategoryReportTab(Kind kind, QWidget* parent)
   m_rolling->setToolTip(
       tr("Show the monthly average for the 12 months ending "
          "in the selected month, compared with the prior 12 months."));
-  connect(m_rolling, &QAction::toggled, this, [this] { setPeriod(m_period); });
-  m_showZeros = bar->addAction(Core::icon("view-form-table"), tr("Show zeroes"));
+  connect(m_rolling, &QAction::toggled, this, &CategoryReportTab::updatePeriod);
+  m_showZeros =
+      bar->addAction(Core::icon("view-form-table"), tr("Show zeroes"));
   m_showZeros->setCheckable(true);
   m_showZeros->setToolTip(
       tr("Show categories with a zero total this period "
@@ -417,31 +417,14 @@ CategoryReportTab::CategoryReportTab(Kind kind, QWidget* parent)
     bar->addWidget(space);
   };
   addSpace();
-  bar->addAction(Core::icon("go-left"), tr("Previous"), this,
-                 [this] { stepPeriod(-1); });
-  m_month = new QComboBox(bar);
-  m_month->setAccessibleName(tr("Month or full year"));
-  m_month->addItem(tr("Full year"));
-  for (int i = 1; i <= 12; ++i) {
-    m_month->addItem(QLocale().standaloneMonthName(i));
-  }
-  bar->addWidget(m_month);
-  m_year = new QSpinBox(bar);
-  m_year->setAccessibleName(tr("Year"));
-  m_year->setRange(1001, 9998);
-  m_year->setKeyboardTracking(false);
-  bar->addWidget(m_year);
-  bar->addAction(Core::icon("go-right"), tr("Next"), this,
-                 [this] { stepPeriod(1); });
-  bar->addAction(Core::icon("view-calendar"), tr("Current"), this, [this] {
-    const auto now = QDate::currentDate();
-    setPeriod({now.year(), m_period.month ? now.month() : 0});
-  });
+  m_selector = new PeriodSelector(bar);
+  bar->addWidget(m_selector);
+  connect(m_selector, &PeriodSelector::periodChanged, this,
+          &CategoryReportTab::updatePeriod);
   addSpace();
 
-  m_categories =
-      bar->addAction(Core::icon("configure"), tr("Excluded"), this,
-                     &CategoryReportTab::selectCategories);
+  m_categories = bar->addAction(Core::icon("configure"), tr("Excluded"), this,
+                                &CategoryReportTab::selectCategories);
   m_categories->setToolTip(tr("Exclude categories from this report"));
   auto* refreshAction =
       bar->addAction(Core::icon("view-refresh"), tr("Refresh"), this,
@@ -450,37 +433,19 @@ CategoryReportTab::CategoryReportTab(Kind kind, QWidget* parent)
   refreshAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
   addAction(refreshAction);
   layout->addWidget(bar);
-  auto periodChanged = [this] {
-    setPeriod({m_year->value(), m_month->currentIndex()});
-  };
-  connect(m_month, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-          periodChanged);
-  connect(m_year, QOverload<int>::of(&QSpinBox::valueChanged), this,
-          periodChanged);
-  const auto today = QDate::currentDate();
-  setPeriod({today.year(), today.month()});
+  updatePeriod();
 }
 
-void CategoryReportTab::setPeriod(Period period) {
-  if (period.year < m_year->minimum() || period.year > m_year->maximum()) {
-    return;
-  }
-  m_rolling->setEnabled(period.month != 0);
-  if (!period.month) {
+void CategoryReportTab::updatePeriod() {
+  const int month = m_selector->month();
+  m_rolling->setEnabled(month != 0);
+  if (!month) {
     QSignalBlocker block(m_rolling);
     m_rolling->setChecked(false);
   }
-  period.rolling = m_rolling->isChecked();
-  m_period = period;
-  QSignalBlocker month(m_month), year(m_year);
-  m_month->setCurrentIndex(period.month);
-  m_year->setValue(period.year);
+  m_period = {m_selector->year(), month, m_rolling->isChecked()};
+  m_selector->setShortMonthName(m_period.rolling);
   refresh();
-}
-
-void CategoryReportTab::stepPeriod(int step) {
-  auto next = m_period.start().addMonths(m_period.month ? step : step * 12);
-  setPeriod({next.year(), m_period.month ? next.month() : 0});
 }
 
 void CategoryReportTab::selectCategories() {

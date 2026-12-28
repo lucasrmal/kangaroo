@@ -81,6 +81,7 @@ SOURCES += \
     model/properties.cpp \
     klib.cpp \
     ui/widgets/itemviewsearchbar.cpp \
+    ui/widgets/periodselector.cpp \
     ui/widgets/ledgerwidget.cpp \
     ui/widgets/accountselector.cpp \
     controller/currencycontroller.cpp \
@@ -199,6 +200,7 @@ HEADERS += \
     model/modelexception.h \
     model/properties.h \
     ui/widgets/itemviewsearchbar.h \
+    ui/widgets/periodselector.h \
     ui/widgets/ledgerwidget.h \
     ui/widgets/accountselector.h \
     controller/currencycontroller.h \
