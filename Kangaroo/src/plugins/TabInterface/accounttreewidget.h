@@ -9,6 +9,7 @@ namespace KLib
     class AccountSortFilterProxyModel;
     class Account;
     class AccountController;
+    class ItemViewSearchBar;
 }
 
 class AccountTreeDelegate : public QStyledItemDelegate
@@ -16,12 +17,15 @@ class AccountTreeDelegate : public QStyledItemDelegate
     Q_OBJECT
 
     public:
-        AccountTreeDelegate(QObject* parent = nullptr)
-            : QStyledItemDelegate(parent) {}
+        AccountTreeDelegate(KLib::ItemViewSearchBar* bar, QObject* parent)
+            : QStyledItemDelegate(parent), m_searchBar(bar) {}
 
         QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override;
 
         void paint(QPainter* _painter, const QStyleOptionViewItem& _option, const QModelIndex& _index) const override;
+
+    private:
+        KLib::ItemViewSearchBar* m_searchBar;
 };
 
 class AccountTreeWidget : public QTreeView
@@ -37,7 +41,7 @@ class AccountTreeWidget : public QTreeView
 
         KLib::Account* currentAccount() const;
 
-        KLib::AccountSortFilterProxyModel* filterController() { return m_controller; }
+        KLib::ItemViewSearchBar* searchBar() const { return m_searchBar; }
         KLib::AccountController* controller() { return m_sourceModel; }
 
         void setContextMenu(QMenu* _menu);
@@ -56,6 +60,7 @@ class AccountTreeWidget : public QTreeView
         KLib::AccountSortFilterProxyModel* m_controller;
         KLib::AccountController* m_sourceModel;
 
+        KLib::ItemViewSearchBar* m_searchBar;
         QMenu* m_contextMenu;
 
 };

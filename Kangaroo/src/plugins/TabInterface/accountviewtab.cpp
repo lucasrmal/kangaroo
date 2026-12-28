@@ -5,14 +5,10 @@
 #include <KangarooLib/model/ledger.h>
 #include <KangarooLib/model/modelexception.h>
 #include <KangarooLib/ui/core.h>
+#include <KangarooLib/ui/widgets/itemviewsearchbar.h>
 
-#include <QCheckBox>
-#include <QLabel>
-#include <QLineEdit>
 #include <QMenu>
-#include <QMessageBox>
 #include <QToolBar>
-#include <QToolButton>
 #include <QVBoxLayout>
 
 #include "accountactions.h"
@@ -25,17 +21,20 @@ AccountViewTab::AccountViewTab(KLib::Account* _topLevel, bool _showOpenOnly,
                                int _flags, QWidget* parent)
     : QWidget(parent),
       m_toolbar(nullptr),
-      m_findBar(nullptr),
       m_currentAccount(nullptr) {
   m_accountTree = new AccountTreeWidget(_topLevel, _showOpenOnly, _flags, this);
-  connect(m_accountTree, SIGNAL(doubleClicked(QModelIndex)), this,
-          SLOT(openLedger()));
+  connect(m_accountTree, &QTreeView::activated, this, &AccountViewTab::openLedger);
   connect(m_accountTree, &AccountTreeWidget::currentAccountChanged, this,
           &AccountViewTab::onCurrentAccountChanged);
 
   m_layout = new QVBoxLayout(this);
   m_layout->setContentsMargins(0, 0, 0, 0);
   m_layout->addWidget(m_accountTree);
+  auto* search = m_accountTree->searchBar();
+  search->setMatchAction([this] { openLedger(); },
+                         tr("Up and Down move between matching accounts. "
+                            "Enter opens the selected ledger."));
+  m_layout->addWidget(search);
 
   // Create menus
   m_accountMenu = new QMenu(tr("Account"), this);
@@ -69,7 +68,7 @@ AccountViewTab::AccountViewTab(KLib::Account* _topLevel, bool _showOpenOnly,
           &AccountViewTab::showAllAccounts);
 
   m_actFind = new QAction(Core::icon("find"), tr("Search"), this);
-  connect(m_actFind, &QAction::triggered, this, &AccountViewTab::findAccounts);
+  connect(m_actFind, &QAction::triggered, search, &ItemViewSearchBar::open);
 
   m_actFind->setShortcut(QKeySequence::Find);
 
@@ -152,69 +151,6 @@ void AccountViewTab::showAllAccounts(bool _show) {
   m_accountTree->controller()->setShowOpenOnly(!_show);
   m_accountTree->expandAll();
   onCurrentAccountChanged(nullptr);
-}
-
-void AccountViewTab::filterAccounts(const QString& _filter) {
-  m_accountTree->filterController()->setFilterFixedString(_filter);
-  m_accountTree->expandAll();
-  onCurrentAccountChanged(m_accountTree->currentAccount());
-  m_accountTree->scrollTo(m_accountTree->currentIndex());
-}
-
-void AccountViewTab::setIncludeChildrenInFilter(bool include) {
-  m_accountTree->filterController()->setIncludeChildrenInFilter(include);
-  m_accountTree->expandAll();
-  onCurrentAccountChanged(m_accountTree->currentAccount());
-  m_accountTree->scrollTo(m_accountTree->currentIndex());
-}
-
-void AccountViewTab::findAccounts() {
-  if (!m_findBar) {
-    m_findBar = new QWidget(this);
-
-    QHBoxLayout* layout = new QHBoxLayout(m_findBar);
-    layout->setContentsMargins(0, 0, 0, 0);
-
-    QLineEdit* txtSearch = new QLineEdit(m_findBar);
-    QToolButton* btnClose = new QToolButton(m_findBar);
-    QCheckBox* chkShowChildren =
-        new QCheckBox(tr("Include children"), m_findBar);
-
-    btnClose->setAutoRaise(true);
-    chkShowChildren->setChecked(true);
-
-    QAction* actClose = new QAction(Core::icon("close"), "", this);
-    actClose->setShortcut(QKeySequence("Esc"));
-    btnClose->setDefaultAction(actClose);
-
-    layout->addWidget(btnClose);
-    layout->addWidget(txtSearch);
-    layout->addWidget(chkShowChildren);
-
-    txtSearch->setFocus();
-
-    connect(actClose, &QAction::triggered, this,
-            &AccountViewTab::doneFindAccounts);
-    connect(txtSearch, &QLineEdit::textEdited, this,
-            &AccountViewTab::filterAccounts);
-    connect(chkShowChildren, &QCheckBox::toggled, this,
-            &AccountViewTab::setIncludeChildrenInFilter);
-
-    if (!m_toolbar) {
-      m_layout->addWidget(m_findBar);
-    } else {
-      m_layout->insertWidget(m_layout->count() - 1, m_findBar);
-    }
-  }
-}
-
-void AccountViewTab::doneFindAccounts() {
-  if (m_findBar) {
-    m_layout->removeWidget(m_findBar);
-    m_findBar->deleteLater();
-    m_findBar = nullptr;
-    filterAccounts("");
-  }
 }
 
 void AccountViewTab::createAccount() {

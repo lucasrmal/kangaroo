@@ -46,11 +46,6 @@ class AccountViewTab : public QWidget {
   void deleteAccount();
   void openLedger();
   void showAllAccounts(bool _show);
-  void findAccounts();
-  void doneFindAccounts();
-
-  void filterAccounts(const QString& _filter);
-  void setIncludeChildrenInFilter(bool include);
 
  private slots:
   void onCurrentAccountChanged(KLib::Account* a);
@@ -76,8 +71,6 @@ class AccountViewTab : public QWidget {
   QAction* m_actDelete;
   QAction* m_actShowAll;
   QAction* m_actFind;
-
-  QWidget* m_findBar;
 
   KLib::Account* m_currentAccount;
 };

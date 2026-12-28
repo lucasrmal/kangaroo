@@ -22,6 +22,8 @@ class ItemViewSearchBar : public QWidget {
   ItemViewSearchBar(QAbstractItemView* view, QWidget* parent);
   void open();
   void installHighlightDelegate();
+  void setPlaceholderText(const QString& text);
+  void enableRowNavigation(bool groupChildren = false);
   void setMatchAction(std::function<void()> action, const QString& hint);
   void setReverseRows(bool reverse) { m_reverseRows = reverse; }
   // Opt in to date modifiers. Top-level date cells supply a QDate in UserRole.
@@ -44,7 +46,7 @@ class ItemViewSearchBar : public QWidget {
   bool matchesFilters(int row) const;
   void collectMatches(const QModelIndex& parent);
   void refresh(bool navigate = true);
-  void moveTransaction(int step);
+  void moveRow(int step, bool groupChildren);
   void moveMatch(int step);
 
   QAbstractItemView* m_view;

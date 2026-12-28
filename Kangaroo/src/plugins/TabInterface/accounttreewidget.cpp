@@ -4,6 +4,7 @@
 #include <KangarooLib/ui/actionmanager/actioncontainer.h>
 #include <KangarooLib/controller/accountcontroller.h>
 #include <KangarooLib/model/account.h>
+#include <KangarooLib/ui/widgets/itemviewsearchbar.h>
 #include <QDebug>
 #include <QHeaderView>
 #include <QMenu>
@@ -22,6 +23,10 @@ void AccountTreeDelegate::paint(QPainter* _painter, const QStyleOptionViewItem& 
     //We do not want the focus to be painted
     QStyleOptionViewItem newOption = _option;
     newOption.state = _option.state & (~QStyle::State_HasFocus);
+    if (m_searchBar->isVisible()) {
+        initStyleOption(&newOption, _index);
+        if (m_searchBar->paintMatch(_painter, newOption, _index)) return;
+    }
     QStyledItemDelegate::paint(_painter, newOption, _index);
 }
 
@@ -48,7 +53,12 @@ AccountTreeWidget::AccountTreeWidget(Account* _topLevel, bool _openAccountsOnly,
     setAlternatingRowColors(true);
 
     setExpandsOnDoubleClick(false);
-    setItemDelegate(new AccountTreeDelegate(this));
+    m_searchBar = new ItemViewSearchBar(this, this);
+    m_searchBar->setExcludedColumns({AccountColumn::BALANCE_CURRENT,
+                                     AccountColumn::VALUE_CURRENT, AccountColumn::NOTE});
+    m_searchBar->setPlaceholderText(tr("Search account names"));
+    m_searchBar->enableRowNavigation();
+    setItemDelegate(new AccountTreeDelegate(m_searchBar, this));
     setSortingEnabled(true);
     header()->setSortIndicator(AccountColumn::NAME, Qt::AscendingOrder);
     //header()->setStretchLastSection(false);

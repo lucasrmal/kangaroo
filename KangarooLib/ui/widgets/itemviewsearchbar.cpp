@@ -125,10 +125,15 @@ void ItemViewSearchBar::open() {
   if (m_current < 0) moveMatch(1);
 }
 
+void ItemViewSearchBar::setPlaceholderText(const QString& text) {
+  m_input->setPlaceholderText(text);
+}
+
 void ItemViewSearchBar::setMatchAction(std::function<void()> action,
                                        const QString& hint) {
   m_matchAction = std::move(action);
-  m_input->setToolTip(m_input->toolTip() + "\n" + hint);
+  const auto tip = m_input->toolTip();
+  m_input->setToolTip(tip.isEmpty() ? hint : tip + "\n" + hint);
 }
 
 void ItemViewSearchBar::setDateColumn(int column, const QString& format) {
@@ -147,12 +152,16 @@ void ItemViewSearchBar::setDateColumn(int column, const QString& format) {
          "Up and Down move between matching transactions.")
           .arg(format));
 
+  enableRowNavigation(true);
+}
+
+void ItemViewSearchBar::enableRowNavigation(bool groupChildren) {
   for (auto key : {Qt::Key_Up, Qt::Key_Down}) {
     auto* shortcut = new QShortcut(key, m_input);
     shortcut->setContext(Qt::WidgetShortcut);
-    connect(shortcut, &QShortcut::activated, this, [this, key] {
+    connect(shortcut, &QShortcut::activated, this, [this, key, groupChildren] {
       const int direction = key == Qt::Key_Up ? -1 : 1;
-      moveTransaction(m_reverseRows ? -direction : direction);
+      moveRow(m_reverseRows ? -direction : direction, groupChildren);
     });
   }
 }
@@ -372,15 +381,21 @@ void ItemViewSearchBar::refresh(bool navigate) {
   }
 }
 
-void ItemViewSearchBar::moveTransaction(int step) {
+void ItemViewSearchBar::moveRow(int step, bool groupChildren) {
   if (m_current < 0) {
     moveMatch(step);
     return;
   }
 
-  // Matches for a transaction, including its splits, are contiguous.
-  auto row = [this](int i) { return topLevelRow(m_matches[i].first); };
-  const int currentRow = row(m_current);
+  // Split rows belong to their transaction, but each account in a tree
+  // is an independent result, even when its parent also matches.
+  auto row = [this, groupChildren](int i) {
+    auto index = m_matches[i].first;
+    if (groupChildren)
+      while (index.parent().isValid()) index = index.parent();
+    return index.sibling(index.row(), 0);
+  };
+  const auto currentRow = row(m_current);
   const int count = m_matches.size();
   int target = m_current;
   do {
@@ -389,7 +404,7 @@ void ItemViewSearchBar::moveTransaction(int step) {
   } while (row(target) == currentRow);
 
   // Land on the first occurrence even when navigating backwards.
-  const int targetRow = row(target);
+  const auto targetRow = row(target);
   while (target > 0 && row(target - 1) == targetRow) --target;
   moveMatch(target - m_current);
 }
