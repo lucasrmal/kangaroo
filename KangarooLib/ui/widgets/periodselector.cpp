@@ -225,6 +225,7 @@ PeriodSelector::PeriodSelector(QWidget* parent) : QWidget(parent) {
   auto makeButton = [this, layout] {
     auto* button = new QToolButton(this);
     button->setAutoRaise(true);
+    button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
     button->setIconSize(QSize(20, 20));
     button->setFocusPolicy(Qt::StrongFocus);
     button->installEventFilter(this);
@@ -242,7 +243,8 @@ PeriodSelector::PeriodSelector(QWidget* parent) : QWidget(parent) {
   m_today = makeButton();
   m_today->setIcon(Core::icon("view-calendar"));
   m_today->setText(tr("Today"));
-  m_today->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  m_today->setIconSize(QSize(24, 24));
+  m_today->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
   setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
   auto* popup = new PeriodPopup(this);
   connect(m_period, &QToolButton::clicked, this,
