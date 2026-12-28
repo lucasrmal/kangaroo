@@ -70,6 +70,28 @@ bool TabInterfacePlugin::initialize(QString& p_errorMessage) {
 
   mnuView->menu()->insertSeparator(mnuDocks);
 
+  auto* tabs = TabInterface::instance();
+  auto addTabNavigation = [tabs, mnuView](const QString& label, const QString& id,
+                                          int key, int step) {
+    auto* action = mnuView->menu()->addAction(label);
+    tabs->addAction(action);
+    ActionManager::instance()->registerAction(action, id,
+                                              QKeySequence(Qt::CTRL | key));
+    connect(action, &QAction::triggered, tabs, [tabs, step] {
+      const int count = tabs->count();
+      int index = tabs->currentIndex();
+      for (int i = 1; i < count; ++i) {
+        index = (index + step + count) % count;
+        if (tabs->isTabEnabled(index) && tabs->isTabVisible(index)) {
+          tabs->setCurrentIndex(index);
+          break;
+        }
+      }
+    });
+  };
+  addTabNavigation(tr("Previous tab"), "View.PreviousTab", Qt::Key_PageUp, -1);
+  addTabNavigation(tr("Next tab"), "View.NextTab", Qt::Key_PageDown, 1);
+
   QAction* clt = mnuView->menu()->addAction(
       Core::icon("tab-close"), tr("Close current tab"),
       TabInterface::instance(), SLOT(closeCurrentTab()));
